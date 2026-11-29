@@ -6,6 +6,37 @@ All notable changes are listed here. The project follows
 
 ## Unreleased
 
+## 0.3.0 - 2026-11-29
+
+- **Breaking Changes:**
+  - `cordex_http::oauth2::OAuth2Client::current_user_connections` now returns typed `Vec<cordex_model::user::Connection>` instead of `Vec<serde_json::Value>`.
+  - `cordex_lavalink::UpdatePlayer` now derives `PartialEq` (without `Eq`) due to floating-point audio filter fields (`Filters`).
+- **Prefix / Text-Command Framework (`cordex`):**
+  - Added `Bot::prefix`, `Bot::dynamic_prefix`, `Bot::prefix_command`, and `BotModule::prefix_command` (with automatic `GUILD_MESSAGES | DIRECT_MESSAGES | MESSAGE_CONTENT` intents and `Bot::mount` merging).
+  - Added `PrefixContext` (with `Deref<Target = Context>`) and zero-copy `PrefixArgs` (`next_str` with `"quoted strings"`, `next_parse::<T>()`, `next_user_id()`, `next_channel_id()`, `next_role_id()`, `rest()`).
+- **Generic Multi-Event Collectors (`cordex`):**
+  - Added `EventCollector<T>` with `.max()`, `.filter()`, `.idle_timeout()`, `.collected()`, `.end_reason()`, and `.stop()`, plus `Context::collect_selects`, `Context::collect_messages`, and `Context::collect_reactions`.
+- **Full Lavalink v4 & Multi-Node Cluster (`cordex-lavalink`):**
+  - Added full audio filter support (`Filters`, `EqBand`, `Karaoke`, `Timescale`, `Tremolo`, `Vibrato`, `Rotation`, `Distortion`, `ChannelMix`, `LowPass`, `plugin_filters`) and `LavalinkClient::set_filters`.
+  - Added remaining Lavalink v4 REST endpoints: `decode_track`, `decode_tracks`, `info` (`NodeInfo`), `stats`, `version`, `players`, `player`, `route_planner_status`, `route_planner_unmark_address`, and `route_planner_unmark_all`.
+  - Added `LavalinkCluster` multi-node pool with guild pinning, player-load balancing, and automatic failover.
+- **`cordex-macros` & `cordex-interactions`:**
+  - Extended `#[derive(CommandArgs)]` with `AttachmentId`, `#[arg(mentionable)]`, `min_value` / `max_value`, `min_length` / `max_length`, `autocomplete`, and `channel_types = [...]`.
+  - Added `#[derive(Subcommands)]`, the `Subcommands` trait, and `Command::with_subcommands::<S>()`.
+- **`cordex-axum`:**
+  - Added `bot_interactions_router(public_key, Arc<OfflineBot>)` to bridge verified HTTP interactions directly into `Bot`/`BotModule` handlers.
+- **HTTP/SOCKS5 Proxy, Custom `Transport` & `wasm32` Support (`cordex-http`):**
+  - Added pure-Rust `ProxyConfig` (`ProxyScheme::HttpConnect` & `ProxyScheme::Socks5`, RFC 1928/1929 with optional Basic/UserPass auth) and `ClientBuilder::proxy(...)` with safe `rustls` TLS tunneling.
+  - Exported `Transport` and `RawResponse` with `ClientBuilder::custom_transport(...)`, and gated native transport dependencies behind `cfg(not(target_arch = "wasm32"))` so `cordex-http` compiles on `wasm32-unknown-unknown`.
+- **OAuth2 Completeness (`cordex-http/oauth2`):**
+  - Added `OAuth2Client::client_credentials` (`grant_type=client_credentials`) and `AddGuildMember` + `OAuth2Client::add_guild_member` (`guilds.join`).
+- **Distributed Redis Coordination & Optional External Cache (`redis` feature):**
+  - Added `RedisIdentifyQueue` in `cordex-gateway` (atomic `SET ... PX 5250 NX` per bucket with connection reuse).
+  - Added `RedisRateLimiter` in `cordex-http` (shared global RPS & per-route/global 429 windows on top of `InProcessRateLimiter`).
+  - Added optional `RedisCache` backend in `cordex-cache` (key prefix, optional TTL, and `update(&Event)`).
+- **Housekeeping:**
+  - Removed temporary `unused_workspace_dependencies = "allow"` from root `Cargo.toml`.
+
 ## 0.2.6 - 2026-11-27
 
 - **Forum, Media, Voice & Channel API Completeness (`cordex-model`, `cordex-http`):**
