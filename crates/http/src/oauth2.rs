@@ -11,10 +11,10 @@ use std::fmt;
 
 use bytes::Bytes;
 use cordex_model::guild::Member;
-use cordex_model::id::{ApplicationId, GuildId};
+use cordex_model::id::{ApplicationId, GuildId, RoleId, UserId};
 use cordex_model::image_hash::ImageHash;
 use cordex_model::permissions::Permissions;
-use cordex_model::user::User;
+use cordex_model::user::{Connection, User};
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 
 const FORM_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
@@ -22,7 +22,7 @@ const FORM_ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'_')
     .remove(b'.')
     .remove(b'~');
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::client::Client;
 use crate::error::HttpError;
@@ -229,6 +229,22 @@ impl OAuth2Client {
             .await
     }
 
+    /// Request an application-only token via `grant_type=client_credentials`.
+    pub async fn client_credentials(&self, scopes: &[&str]) -> Result<TokenResponse, HttpError> {
+        let params = [
+            ("client_id", self.config.client_id.get().to_string()),
+            ("client_secret", self.config.client_secret.to_string()),
+            ("grant_type", "client_credentials".to_owned()),
+            ("scope", scopes.join(" ")),
+        ];
+        let body = Bytes::from(encode_form(&params));
+        self.http
+            .post(Route::raw("/oauth2/token", ()))
+            .body(body, "application/x-www-form-urlencoded")
+            .send_json()
+            .await
+    }
+
     /// Build a [`Client`] authenticated with a user's OAuth2 `Bearer` token.
     pub fn bearer_client(access_token: &str) -> Result<Client, HttpError> {
         Client::builder(access_token).bearer().build()
@@ -250,9 +266,7 @@ impl OAuth2Client {
     }
 
     /// Fetch the authenticated user's connections (`GET /users/@me/connections`, requires `connections` scope).
-    pub async fn current_user_connections(
-        access_token: &str,
-    ) -> Result<Vec<serde_json::Value>, HttpError> {
+    pub async fn current_user_connections(access_token: &str) -> Result<Vec<Connection>, HttpError> {
         let client = Self::bearer_client(access_token)?;
         client
             .get(Route::raw("/users/@me/connections", ()))
@@ -271,6 +285,106 @@ impl OAuth2Client {
             .get(Route::raw("/users/@me/guilds/{guild_id}/member", guild_id))
             .send_json()
             .await
+    }
+
+    /// Add an OAuth2-authorized user to a guild (`PUT /guilds/{guild_id}/members/{user_id}`,
+    /// requires `guilds.join` scope on the user's `access_token` and a bot [`Client`]
+    /// with `CREATE_INSTANT_INVITE` in the target guild).
+    ///
+    /// Returns `Ok(Some(member))` when the user was added (`201 Created`) or
+    /// `Ok(None)` when the user was already a member (`204 No Content`).
+    pub async fn add_guild_member(
+        bot_client: &Client,
+        guild_id: GuildId,
+        user_id: UserId,
+        body: &AddGuildMember,
+    ) -> Result<Option<Member>, HttpError> {
+        let resp = bot_client
+            .put(Route::raw(
+                format!("/guilds/{guild_id}/members/{user_id}"),
+                guild_id,
+            ))
+            .json(body)?
+            .send()
+            .await?;
+        if resp.status() == http::StatusCode::NO_CONTENT || resp.body().is_empty() {
+            return Ok(None);
+        }
+        let member: Member = resp.json()?;
+        Ok(Some(member))
+    }
+}
+
+/// Request payload for [`OAuth2Client::add_guild_member`] (`guilds.join`).
+#[derive(Clone, Serialize)]
+pub struct AddGuildMember {
+    /// User's OAuth2 access token with the `guilds.join` scope.
+    pub access_token: Box<str>,
+    /// Optional nickname to assign on join (requires `MANAGE_NICKNAMES`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nick: Option<Box<str>>,
+    /// Optional role IDs to assign on join (requires `MANAGE_ROLES`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub roles: Option<Vec<RoleId>>,
+    /// Whether the user is muted in voice channels (requires `MUTE_MEMBERS`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mute: Option<bool>,
+    /// Whether the user is deafened in voice channels (requires `DEAFEN_MEMBERS`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deaf: Option<bool>,
+}
+
+impl fmt::Debug for AddGuildMember {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AddGuildMember")
+            .field("access_token", &"<redacted>")
+            .field("nick", &self.nick)
+            .field("roles", &self.roles)
+            .field("mute", &self.mute)
+            .field("deaf", &self.deaf)
+            .finish()
+    }
+}
+
+impl AddGuildMember {
+    /// Create a new [`AddGuildMember`] payload with the user's `guilds.join` access token.
+    #[must_use]
+    pub fn new(access_token: impl Into<Box<str>>) -> Self {
+        Self {
+            access_token: access_token.into(),
+            nick: None,
+            roles: None,
+            mute: None,
+            deaf: None,
+        }
+    }
+
+    /// Set a nickname for the joining member.
+    #[must_use]
+    pub fn nick(mut self, nick: impl Into<Box<str>>) -> Self {
+        self.nick = Some(nick.into());
+        self
+    }
+
+    /// Assign roles to the joining member.
+    #[must_use]
+    pub fn roles(mut self, roles: impl Into<Vec<RoleId>>) -> Self {
+        self.roles = Some(roles.into());
+        self
+    }
+
+    /// Mute the joining member in voice channels.
+    #[must_use]
+    pub const fn mute(mut self, mute: bool) -> Self {
+        self.mute = Some(mute);
+        self
+    }
+
+    /// Deafen the joining member in voice channels.
+    #[must_use]
+    pub const fn deaf(mut self, deaf: bool) -> Self {
+        self.deaf = Some(deaf);
+        self
     }
 }
 
@@ -355,7 +469,21 @@ mod tests {
         assert!(tok.is_ok());
         let refreshed = client.refresh_token("ref").await;
         assert!(refreshed.is_ok());
+        let cc = client.client_credentials(&["identify"]).await;
+        assert!(cc.is_ok());
         let revoked = client.revoke_token("acc").await;
         assert!(revoked.is_ok());
+
+        let Ok(guild_http) = mock::client(|_req| MockResponse::no_content()) else {
+            panic!("mock guild client");
+        };
+        let added = OAuth2Client::add_guild_member(
+            &guild_http,
+            GuildId::from(NonZeroU64::MIN),
+            UserId::from(NonZeroU64::MIN),
+            &AddGuildMember::new("user_token").nick("NewNick").mute(false),
+        )
+        .await;
+        assert!(matches!(added, Ok(None)));
     }
 }

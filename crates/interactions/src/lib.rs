@@ -17,9 +17,9 @@ pub mod verify;
 
 pub use command::{Choice, Command, CommandOption};
 #[cfg(feature = "macros")]
-pub use cordex_macros::{CommandArgs, CommandChoice};
+pub use cordex_macros::{CommandArgs, CommandChoice, Subcommands};
 pub use custom_id::{CustomIdError, CustomIdSigner, SignedCustomId};
-pub use derive::{CommandArgs, CommandChoice};
+pub use derive::{CommandArgs, CommandChoice, Subcommands};
 pub use error::InteractionError;
 pub use handle::{InteractionHandle, ResponseState};
 pub use modal::Modal;

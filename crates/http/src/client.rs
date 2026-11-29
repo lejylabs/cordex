@@ -304,6 +304,14 @@ impl ClientBuilder {
         self
     }
 
+    /// Plug in a custom [`Transport`](crate::Transport) implementation (e.g.
+    /// a `wasm32` `fetch` adapter, custom proxy, or test harness).
+    #[must_use]
+    pub fn custom_transport(mut self, transport: Arc<dyn Transport>) -> Self {
+        self.transport = Some(transport);
+        self
+    }
+
     /// Use `Bearer` instead of `Bot`.
     #[must_use]
     pub fn bearer(mut self) -> Self {

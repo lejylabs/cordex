@@ -159,6 +159,133 @@ impl IdentifyQueue for LocalIdentifyQueue {
     }
 }
 
+#[cfg(feature = "redis")]
+mod redis_queue {
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    use tokio::time::sleep;
+
+    use super::{IDENTIFY_SPACING, IdentifyQueue};
+
+    /// Distributed Redis-backed [`IdentifyQueue`] for multi-process / multi-node
+    /// shard clusters (`redis` feature).
+    ///
+    /// Uses atomic `SET <prefix>:identify:<bucket> 1 PX <spacing_ms> NX` keys so
+    /// shards across separate containers/hosts never violate Discord's 5-second
+    /// per-bucket `IDENTIFY` limit.
+    #[derive(Clone)]
+    pub struct RedisIdentifyQueue {
+        client: redis::Client,
+        conn: Arc<Mutex<Option<redis::Connection>>>,
+        prefix: Box<str>,
+        max_concurrency: u32,
+        spacing_ms: u64,
+    }
+
+    impl std::fmt::Debug for RedisIdentifyQueue {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.debug_struct("RedisIdentifyQueue")
+                .field("prefix", &self.prefix)
+                .field("max_concurrency", &self.max_concurrency)
+                .field("spacing_ms", &self.spacing_ms)
+                .finish_non_exhaustive()
+        }
+    }
+
+    impl RedisIdentifyQueue {
+        /// Create a distributed identify queue connected to `redis_url` (e.g.
+        /// `"redis://127.0.0.1/"`).
+        pub fn open(redis_url: &str, max_concurrency: u32) -> Result<Self, redis::RedisError> {
+            let client = redis::Client::open(redis_url)?;
+            Ok(Self {
+                client,
+                conn: Arc::new(Mutex::new(None)),
+                prefix: "cordex".into(),
+                max_concurrency: max_concurrency.max(1),
+                spacing_ms: u64::try_from(IDENTIFY_SPACING.as_millis()).unwrap_or(5_250),
+            })
+        }
+
+        /// Override the Redis key prefix (default `"cordex"`).
+        #[must_use]
+        pub fn key_prefix(mut self, prefix: impl Into<Box<str>>) -> Self {
+            self.prefix = prefix.into();
+            self
+        }
+
+        /// Override the per-bucket spacing duration (default 5.25 s).
+        #[must_use]
+        pub fn spacing(mut self, spacing: Duration) -> Self {
+            self.spacing_ms = u64::try_from(spacing.as_millis()).unwrap_or(5_250).max(1);
+            self
+        }
+
+        fn try_acquire_sync(&self, bucket: u32) -> Result<Option<u64>, redis::RedisError> {
+            let key = format!("{}:identify:{bucket}", self.prefix);
+            let mut guard = self
+                .conn
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if guard.is_none() {
+                *guard = Some(self.client.get_connection()?);
+            }
+            let Some(conn) = guard.as_mut() else {
+                return Ok(Some(250));
+            };
+            let res: Result<Option<String>, redis::RedisError> = redis::cmd("SET")
+                .arg(&key)
+                .arg(1u8)
+                .arg("PX")
+                .arg(self.spacing_ms)
+                .arg("NX")
+                .query(conn);
+            let acquired = match res {
+                Ok(v) => v,
+                Err(err) => {
+                    *guard = None;
+                    return Err(err);
+                }
+            };
+            if acquired.is_some() {
+                return Ok(None);
+            }
+            let pttl: i64 = redis::cmd("PTTL").arg(&key).query(conn).unwrap_or(250);
+            let wait_ms = u64::try_from(pttl.max(50)).unwrap_or(250);
+            Ok(Some(wait_ms))
+        }
+    }
+
+    impl IdentifyQueue for RedisIdentifyQueue {
+        fn acquire(&self, shard_id: u32) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+            let bucket = shard_id % self.max_concurrency;
+            Box::pin(async move {
+                loop {
+                    let this = self.clone();
+                    let res = tokio::task::spawn_blocking(move || this.try_acquire_sync(bucket))
+                        .await;
+                    match res {
+                        Ok(Ok(None)) => return,
+                        Ok(Ok(Some(wait_ms))) => sleep(Duration::from_millis(wait_ms)).await,
+                        Ok(Err(err)) => {
+                            tracing::warn!(%err, bucket, "redis identify queue error; retrying");
+                            sleep(Duration::from_millis(500)).await;
+                        }
+                        Err(_) => {
+                            sleep(Duration::from_millis(250)).await;
+                        }
+                    }
+                }
+            })
+        }
+    }
+}
+
+#[cfg(feature = "redis")]
+pub use redis_queue::RedisIdentifyQueue;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -363,6 +363,8 @@ dependencies = [
  "cordex-model",
  "criterion",
  "parking_lot 0.13.0",
+ "redis",
+ "serde",
  "serde_json",
 ]
 

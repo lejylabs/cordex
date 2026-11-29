@@ -467,7 +467,10 @@ impl Context {
     }
 
     /// Wait for a reaction on `message_id`. Needs `MESSAGE_REACTION_ADD`
-    /// parsed ([`Bot::parse_events`](super::Bot::parse_events)) and the
+    /// Wait for the first reaction added to `message_id` within `timeout`.
+    ///
+    /// Needs `EventFlags::MESSAGE_REACTION_ADD` parsed
+    /// ([`Bot::parse_events`](super::Bot::parse_events)) and the
     /// `GUILD_MESSAGE_REACTIONS` / `DIRECT_MESSAGE_REACTIONS` intents.
     pub async fn wait_for_reaction(
         &self,
@@ -484,6 +487,77 @@ impl Context {
             Some(Event::MessageReactionAdd(r)) => Some(*r),
             _ => None,
         }
+    }
+
+    /// Collect select-menu interactions on `message_id` until `timeout` expires,
+    /// an optional `idle_timeout` elapses, or `max` items are collected.
+    #[must_use]
+    pub fn collect_selects(
+        &self,
+        message_id: Id<MessageMarker>,
+        timeout: Duration,
+    ) -> EventCollector<ComponentContext> {
+        let events = self.shared.standby.wait_for_stream(move |event| match event {
+            Event::InteractionCreate(i) => {
+                i.kind == InteractionType::MessageComponent
+                    && i.message.as_ref().is_some_and(|m| m.id == message_id)
+                    && matches!(
+                        i.data.as_ref(),
+                        Some(cordex_model::interaction::InteractionData::MessageComponent(c))
+                            if matches!(c.component_type, 3 | 5 | 6 | 7 | 8)
+                    )
+            }
+            _ => false,
+        });
+        let ctx = self.clone();
+        EventCollector::new(events, Some(tokio::time::Instant::now() + timeout), move |ev| {
+            ctx.component_context(ev)
+        })
+    }
+
+    /// Collect messages in `channel_id` until `timeout` expires, an optional
+    /// `idle_timeout` elapses, or `max` messages are collected.
+    ///
+    /// Needs `GUILD_MESSAGES` / `DIRECT_MESSAGES` (and `MESSAGE_CONTENT` if
+    /// reading message text).
+    #[must_use]
+    pub fn collect_messages(
+        &self,
+        channel_id: Id<ChannelMarker>,
+        timeout: Duration,
+    ) -> EventCollector<Message> {
+        let events = self.shared.standby.wait_for_stream(move |event| match event {
+            Event::MessageCreate(m) => m.channel_id == channel_id,
+            _ => false,
+        });
+        EventCollector::new(events, Some(tokio::time::Instant::now() + timeout), |ev| {
+            match ev {
+                Event::MessageCreate(m) => Some(*m),
+                _ => None,
+            }
+        })
+    }
+
+    /// Collect reactions added to `message_id` until `timeout` expires, an
+    /// optional `idle_timeout` elapses, or `max` reactions are collected.
+    ///
+    /// Needs `GUILD_MESSAGE_REACTIONS` / `DIRECT_MESSAGE_REACTIONS` intents.
+    #[must_use]
+    pub fn collect_reactions(
+        &self,
+        message_id: Id<MessageMarker>,
+        timeout: Duration,
+    ) -> EventCollector<MessageReactionAdd> {
+        let events = self.shared.standby.wait_for_stream(move |event| match event {
+            Event::MessageReactionAdd(r) => r.message_id == message_id,
+            _ => false,
+        });
+        EventCollector::new(events, Some(tokio::time::Instant::now() + timeout), |ev| {
+            match ev {
+                Event::MessageReactionAdd(r) => Some(*r),
+                _ => None,
+            }
+        })
     }
 }
 
@@ -642,6 +716,166 @@ impl ButtonClicks {
                 }
                 self.collected += 1;
                 return Some(click);
+            }
+        }
+    }
+}
+
+type ItemFilter<T> = Box<dyn Fn(&T) -> bool + Send>;
+type EventMapper<T> = Box<dyn Fn(Event) -> Option<T> + Send>;
+
+/// Generic multi-event collector backed by [`Standby`](cordex_gateway::Standby).
+///
+/// Returned by [`Context::collect_selects`], [`Context::collect_messages`], and
+/// [`Context::collect_reactions`].
+pub struct EventCollector<T> {
+    events: tokio::sync::mpsc::Receiver<Event>,
+    map: EventMapper<T>,
+    deadline: Option<tokio::time::Instant>,
+    idle: Option<Duration>,
+    max: Option<usize>,
+    collected: usize,
+    filter: Option<ItemFilter<T>>,
+    end_reason: Option<CollectorEndReason>,
+    stopped: bool,
+}
+
+impl<T> fmt::Debug for EventCollector<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("EventCollector")
+            .field("collected", &self.collected)
+            .field("max", &self.max)
+            .field("end_reason", &self.end_reason)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T> EventCollector<T> {
+    pub(crate) fn new<M>(
+        events: tokio::sync::mpsc::Receiver<Event>,
+        deadline: Option<tokio::time::Instant>,
+        map: M,
+    ) -> Self
+    where
+        M: Fn(Event) -> Option<T> + Send + 'static,
+    {
+        Self {
+            events,
+            map: Box::new(map),
+            deadline,
+            idle: None,
+            max: None,
+            collected: 0,
+            filter: None,
+            end_reason: None,
+            stopped: false,
+        }
+    }
+
+    /// Also stop the collector when no matching item arrives for `timeout`.
+    #[must_use]
+    pub fn idle_timeout(mut self, timeout: Duration) -> Self {
+        self.idle = Some(timeout);
+        self
+    }
+
+    /// Stop automatically after collecting `limit` matching items.
+    #[must_use]
+    pub fn max(mut self, limit: usize) -> Self {
+        self.max = Some(limit);
+        self
+    }
+
+    /// Only yield items for which `predicate` returns `true`.
+    ///
+    /// Rejected items do not count toward [`max`](Self::max) and do not reset
+    /// [`idle_timeout`](Self::idle_timeout).
+    #[must_use]
+    pub fn filter<F>(mut self, predicate: F) -> Self
+    where
+        F: Fn(&T) -> bool + Send + 'static,
+    {
+        self.filter = Some(Box::new(predicate));
+        self
+    }
+
+    /// Number of matching items yielded so far.
+    #[must_use]
+    pub fn collected(&self) -> usize {
+        self.collected
+    }
+
+    /// Why this collector ended, or `None` while it is still active.
+    #[must_use]
+    pub fn end_reason(&self) -> Option<CollectorEndReason> {
+        self.end_reason
+    }
+
+    /// Stop listening immediately; further calls to [`next`](Self::next)
+    /// return `None`.
+    pub fn stop(&mut self) {
+        self.stopped = true;
+        if self.end_reason.is_none() {
+            self.end_reason = Some(CollectorEndReason::Stopped);
+        }
+        self.events.close();
+    }
+
+    /// Yield the next matching item, or `None` once the timeout/idle/limit has
+    /// been reached or [`stop`](Self::stop) was called.
+    pub async fn next(&mut self) -> Option<T> {
+        if self.stopped {
+            return None;
+        }
+        if self.max.is_some_and(|limit| self.collected >= limit) {
+            self.stopped = true;
+            self.end_reason = Some(CollectorEndReason::Limit);
+            self.events.close();
+            return None;
+        }
+        let idle_deadline = self.idle.map(|d| tokio::time::Instant::now() + d);
+        loop {
+            let (until, is_idle) = match (self.deadline, idle_deadline) {
+                (Some(a), Some(b)) if b < a => (Some(b), true),
+                (Some(a), _) => (Some(a), false),
+                (None, Some(b)) => (Some(b), true),
+                (None, None) => (None, false),
+            };
+            let event = match until {
+                Some(at) => match tokio::time::timeout_at(at, self.events.recv()).await {
+                    Ok(Some(ev)) => ev,
+                    Ok(None) => {
+                        self.stopped = true;
+                        self.end_reason = Some(CollectorEndReason::Closed);
+                        return None;
+                    }
+                    Err(_) => {
+                        self.stopped = true;
+                        self.end_reason = Some(if is_idle {
+                            CollectorEndReason::Idle
+                        } else {
+                            CollectorEndReason::Timeout
+                        });
+                        self.events.close();
+                        return None;
+                    }
+                },
+                None => {
+                    if let Some(ev) = self.events.recv().await {
+                        ev
+                    } else {
+                        self.stopped = true;
+                        self.end_reason = Some(CollectorEndReason::Closed);
+                        return None;
+                    }
+                }
+            };
+            if let Some(item) = (self.map)(event) {
+                if self.filter.as_ref().is_some_and(|f| !f(&item)) {
+                    continue;
+                }
+                self.collected += 1;
+                return Some(item);
             }
         }
     }

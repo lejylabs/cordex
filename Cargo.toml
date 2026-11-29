@@ -15,10 +15,7 @@ keywords = ["discord", "discord-api", "bot", "gateway", "async"]
 categories = ["api-bindings", "asynchronous", "network-programming"]
 
 [workspace.lints.cargo]
-# Temporary: all approved crates are listed in [workspace.dependencies] up
-# front (PLAN.md §3), but crates only opt in per phase. Remove this allow
-# once every entry is used (latest Phase 7).
-unused_workspace_dependencies = "allow"
+# All workspace dependencies are actively used.
 
 [workspace.dependencies]
 # Internal crates.
@@ -92,10 +89,8 @@ simd-json = { version = "0.19.0", default-features = false, features = ["serde_i
 
 # Examples, tests, benchmarks only (Phase 7); never in library [dependencies]
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "env-filter", "ansi"] }
-mimalloc = { version = "0.1.52", default-features = false }
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 dhat = { version = "0.3.3", default-features = false }
-proptest = { version = "1.12.0", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

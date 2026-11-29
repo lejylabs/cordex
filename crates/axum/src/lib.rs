@@ -10,8 +10,10 @@ use axum::extract::{FromRequest, Request};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
-use cordex::bot::HealthSnapshot;
+use cordex::bot::{HealthSnapshot, OfflineBot};
+use cordex::gateway::ShardId;
 use cordex_interactions::{PublicKey, verify_signature};
+use cordex_model::gateway::Event;
 use cordex_model::interaction::{Interaction, InteractionType};
 use serde_json::{Value, json};
 
@@ -97,6 +99,24 @@ where
             ),
         )
         .with_state(public_key)
+}
+
+/// Build an Axum [`Router`] that bridges verified Discord HTTP interactions
+/// (`POST /`) directly into a [`cordex::bot::OfflineBot`] (built via
+/// [`cordex::Bot::into_offline`]).
+///
+/// Automatically verifies Ed25519 signatures, responds to `PING` (`type = 1`)
+/// with `PONG` (`{"type": 1}`), and dispatches all other interactions
+/// (slash/context commands, components, modals, autocomplete) through the bot's
+/// registered handlers, middleware, and cooldowns.
+pub fn bot_interactions_router(public_key: PublicKey, bot: Arc<OfflineBot>) -> Router {
+    interactions_router(public_key, move |interaction| {
+        let bot = Arc::clone(&bot);
+        async move {
+            bot.dispatch(ShardId::one(), Event::InteractionCreate(Box::new(interaction)));
+            StatusCode::ACCEPTED.into_response()
+        }
+    })
 }
 
 /// Build an Axum [`Router`] exposing `/healthz` and `/readyz` endpoints

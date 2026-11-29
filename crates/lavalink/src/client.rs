@@ -19,7 +19,10 @@ use tokio::sync::{broadcast, watch};
 use tokio_websockets::ClientBuilder;
 
 use crate::error::LavalinkError;
-use crate::model::{LavalinkEvent, LoadResult, NodeConfig, Player, UpdatePlayer};
+use crate::filters::Filters;
+use crate::model::{
+    LavalinkEvent, LoadResult, NodeConfig, NodeInfo, NodeStats, Player, Track, UpdatePlayer,
+};
 
 type HttpClient = HyperClient<HttpsConnector<HttpConnector>, Full<Bytes>>;
 
@@ -264,6 +267,105 @@ impl LavalinkClient {
             self.inner.config.http_base_url()
         );
         self.request_empty(Method::DELETE, &url).await
+    }
+
+    /// Apply audio [`Filters`] to a guild player (`PATCH .../players/{guildId}`).
+    pub async fn set_filters(
+        &self,
+        guild_id: Id<GuildMarker>,
+        filters: Filters,
+    ) -> Result<Player, LavalinkError> {
+        let update = UpdatePlayer::new().filters(filters);
+        self.update_player(guild_id, &update).await
+    }
+
+    /// Fetch all active players in this session (`GET /v4/sessions/{sessionId}/players`).
+    pub async fn players(&self) -> Result<Vec<Player>, LavalinkError> {
+        let session_id = self.session_id().ok_or(LavalinkError::NotReady)?;
+        let url = format!(
+            "{}/v4/sessions/{session_id}/players",
+            self.inner.config.http_base_url()
+        );
+        self.request_json(Method::GET, &url, None::<&()>).await
+    }
+
+    /// Fetch one guild player (`GET /v4/sessions/{sessionId}/players/{guildId}`).
+    pub async fn player(&self, guild_id: Id<GuildMarker>) -> Result<Player, LavalinkError> {
+        let session_id = self.session_id().ok_or(LavalinkError::NotReady)?;
+        let url = format!(
+            "{}/v4/sessions/{session_id}/players/{guild_id}",
+            self.inner.config.http_base_url()
+        );
+        self.request_json(Method::GET, &url, None::<&()>).await
+    }
+
+    /// Decode a single base64-encoded track (`GET /v4/decodetrack`).
+    pub async fn decode_track(&self, encoded: &str) -> Result<Track, LavalinkError> {
+        let enc = utf8_percent_encode(encoded, NON_ALPHANUMERIC);
+        let url = format!(
+            "{}/v4/decodetrack?encodedTrack={enc}",
+            self.inner.config.http_base_url()
+        );
+        self.request_json(Method::GET, &url, None::<&()>).await
+    }
+
+    /// Decode multiple base64-encoded tracks (`POST /v4/decodetracks`).
+    pub async fn decode_tracks(&self, encoded: &[&str]) -> Result<Vec<Track>, LavalinkError> {
+        let url = format!("{}/v4/decodetracks", self.inner.config.http_base_url());
+        self.request_json(Method::POST, &url, Some(&encoded)).await
+    }
+
+    /// Fetch Lavalink node metadata (`GET /v4/info`).
+    pub async fn info(&self) -> Result<NodeInfo, LavalinkError> {
+        let url = format!("{}/v4/info", self.inner.config.http_base_url());
+        self.request_json(Method::GET, &url, None::<&()>).await
+    }
+
+    /// Fetch Lavalink node statistics (`GET /v4/stats`).
+    pub async fn stats(&self) -> Result<NodeStats, LavalinkError> {
+        let url = format!("{}/v4/stats", self.inner.config.http_base_url());
+        self.request_json(Method::GET, &url, None::<&()>).await
+    }
+
+    /// Fetch Lavalink server version string (`GET /v4/version`).
+    pub async fn version(&self) -> Result<Box<str>, LavalinkError> {
+        let url = format!("{}/v4/version", self.inner.config.http_base_url());
+        let bytes = self.send_raw(Method::GET, &url, None::<&()>).await?;
+        Ok(String::from_utf8_lossy(&bytes).into_owned().into_boxed_str())
+    }
+
+    /// Fetch Lavalink route-planner status (`GET /v4/routeplanner/status`).
+    pub async fn route_planner_status(&self) -> Result<serde_json::Value, LavalinkError> {
+        let url = format!(
+            "{}/v4/routeplanner/status",
+            self.inner.config.http_base_url()
+        );
+        self.request_json(Method::GET, &url, None::<&()>).await
+    }
+
+    /// Unmark a failed IP address in the route planner (`POST /v4/routeplanner/free/address`).
+    pub async fn route_planner_unmark_address(&self, address: &str) -> Result<(), LavalinkError> {
+        #[derive(serde::Serialize)]
+        struct Body<'a> {
+            address: &'a str,
+        }
+        let url = format!(
+            "{}/v4/routeplanner/free/address",
+            self.inner.config.http_base_url()
+        );
+        let _ = self
+            .send_raw(Method::POST, &url, Some(&Body { address }))
+            .await?;
+        Ok(())
+    }
+
+    /// Unmark all failed IP addresses in the route planner (`POST /v4/routeplanner/free/all`).
+    pub async fn route_planner_unmark_all(&self) -> Result<(), LavalinkError> {
+        let url = format!(
+            "{}/v4/routeplanner/free/all",
+            self.inner.config.http_base_url()
+        );
+        self.request_empty(Method::POST, &url).await
     }
 
     async fn request_json<B: serde::Serialize, R: serde::de::DeserializeOwned>(

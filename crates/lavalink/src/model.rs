@@ -216,7 +216,7 @@ pub struct UpdatePlayerTrack {
 }
 
 /// Request body for `PATCH /v4/sessions/{sessionId}/players/{guildId}`.
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdatePlayer {
     /// Track to play (or `encoded: None` to stop).
@@ -234,6 +234,9 @@ pub struct UpdatePlayer {
     /// Pause or resume playback.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub paused: Option<bool>,
+    /// Audio filters (`Filters::new()` clears all filters).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub filters: Option<crate::filters::Filters>,
     /// Discord voice credentials.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voice: Option<LavalinkVoiceState>,
@@ -286,6 +289,13 @@ impl UpdatePlayer {
         self
     }
 
+    /// Set audio filters.
+    #[must_use]
+    pub fn filters(mut self, filters: crate::filters::Filters) -> Self {
+        self.filters = Some(filters);
+        self
+    }
+
     /// Set Discord voice credentials.
     #[must_use]
     pub fn voice(mut self, voice: LavalinkVoiceState) -> Self {
@@ -299,6 +309,28 @@ impl UpdatePlayer {
         self.no_replace = no_replace;
         self
     }
+}
+
+/// Lavalink server metadata (`GET /v4/info`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub struct NodeInfo {
+    /// JVM version string.
+    pub jvm: Box<str>,
+    /// Lavaplayer version string.
+    pub lavaplayer: Box<str>,
+    /// Enabled source managers (e.g. `"youtube"`, `"soundcloud"`, `"http"`).
+    #[serde(default)]
+    pub source_managers: Vec<Box<str>>,
+    /// Enabled filter names.
+    #[serde(default)]
+    pub filters: Vec<Box<str>>,
+    /// Raw version object from Lavalink.
+    pub version: serde_json::Value,
+    /// Loaded plugins metadata.
+    #[serde(default)]
+    pub plugins: Vec<serde_json::Value>,
 }
 
 /// Lavalink node statistics (`op: "stats"`).

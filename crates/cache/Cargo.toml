@@ -15,10 +15,17 @@ readme = "README.md"
 [lints]
 workspace = true
 
+[features]
+# Optional external Redis cache backend for multi-node bots.
+redis = ["dep:redis", "dep:serde", "dep:serde_json"]
+
 [dependencies]
 cordex-model.workspace = true
 bitflags.workspace = true
 parking_lot.workspace = true
+redis = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 criterion.workspace = true

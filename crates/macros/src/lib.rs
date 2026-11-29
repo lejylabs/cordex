@@ -5,6 +5,7 @@
 
 use proc_macro::TokenStream;
 use quote::quote;
+use syn::parse::Parse;
 use syn::{
     Data, DeriveInput, Expr, Fields, GenericArgument, Lit, Meta, PathArguments, Type,
     parse_macro_input,
@@ -25,14 +26,34 @@ pub fn derive_command_choice(input: TokenStream) -> TokenStream {
 /// Derive `cordex_interactions::CommandArgs` for a struct with named fields.
 ///
 /// Supported field types (and `Option<T>` variants): `String`, `i64`, `f64`,
-/// `bool`, `UserId`, `ChannelId`, `RoleId`, or any `CommandChoice` enum
-/// annotated with `#[arg(choice)]`.
+/// `bool`, `UserId`, `ChannelId`, `RoleId`, `AttachmentId`, `GenericId` (with
+/// `#[arg(mentionable)]`), or any `CommandChoice` enum annotated with
+/// `#[arg(choice)]`.
 ///
-/// Set option descriptions with `#[arg(description = "...")]` or doc comments.
+/// Supported `#[arg(...)]` attributes:
+/// - `name = "..."`, `description = "..."` (or doc comments)
+/// - `choice`, `mentionable`, `autocomplete`
+/// - `min_value = <i64|f64>`, `max_value = <i64|f64>`
+/// - `min_length = <u16>`, `max_length = <u16>`
+/// - `channel_types = [GuildText, GuildVoice, ...]`
 #[proc_macro_derive(CommandArgs, attributes(arg))]
 pub fn derive_command_args(input: TokenStream) -> TokenStream {
     let input = parse_macro_input!(input as DeriveInput);
     expand_command_args(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Derive `cordex_interactions::Subcommands` for an enum.
+///
+/// Unit variants become subcommands without options; single-field tuple
+/// variants `Variant(Args)` become subcommands whose options come from
+/// `Args: CommandArgs`. Override names/descriptions with
+/// `#[subcommand(name = "...", description = "...")]` or doc comments.
+#[proc_macro_derive(Subcommands, attributes(subcommand))]
+pub fn derive_subcommands(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    expand_subcommands(&input)
         .unwrap_or_else(syn::Error::into_compile_error)
         .into()
 }
@@ -129,6 +150,15 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
         let mut opt_name = f_ident.to_string();
         let mut description = extract_doc_comment(&field.attrs).unwrap_or_else(|| opt_name.clone());
         let mut is_choice = false;
+        let mut is_mentionable = false;
+        let mut is_autocomplete = false;
+        let mut min_int: Option<i64> = None;
+        let mut max_int: Option<i64> = None;
+        let mut min_num: Option<f64> = None;
+        let mut max_num: Option<f64> = None;
+        let mut min_len: Option<u16> = None;
+        let mut max_len: Option<u16> = None;
+        let mut channel_types: Vec<syn::Ident> = Vec::new();
 
         for attr in &field.attrs {
             if attr.path().is_ident("arg") {
@@ -145,6 +175,44 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                         }
                     } else if meta.path.is_ident("choice") {
                         is_choice = true;
+                    } else if meta.path.is_ident("mentionable") {
+                        is_mentionable = true;
+                    } else if meta.path.is_ident("autocomplete") {
+                        is_autocomplete = true;
+                    } else if meta.path.is_ident("min_value") {
+                        let val: Lit = meta.value()?.parse()?;
+                        match val {
+                            Lit::Int(i) => min_int = Some(i.base10_parse()?),
+                            Lit::Float(f) => min_num = Some(f.base10_parse()?),
+                            _ => return Err(meta.error("expected integer or float literal")),
+                        }
+                    } else if meta.path.is_ident("max_value") {
+                        let val: Lit = meta.value()?.parse()?;
+                        match val {
+                            Lit::Int(i) => max_int = Some(i.base10_parse()?),
+                            Lit::Float(f) => max_num = Some(f.base10_parse()?),
+                            _ => return Err(meta.error("expected integer or float literal")),
+                        }
+                    } else if meta.path.is_ident("min_length") {
+                        let val: Lit = meta.value()?.parse()?;
+                        if let Lit::Int(i) = val {
+                            min_len = Some(i.base10_parse()?);
+                        } else {
+                            return Err(meta.error("expected u16 literal"));
+                        }
+                    } else if meta.path.is_ident("max_length") {
+                        let val: Lit = meta.value()?.parse()?;
+                        if let Lit::Int(i) = val {
+                            max_len = Some(i.base10_parse()?);
+                        } else {
+                            return Err(meta.error("expected u16 literal"));
+                        }
+                    } else if meta.path.is_ident("channel_types") {
+                        let content;
+                        let value = meta.value()?;
+                        syn::bracketed!(content in value);
+                        let idents = content.parse_terminated(syn::Ident::parse, syn::Token![,])?;
+                        channel_types.extend(idents);
                     }
                     Ok(())
                 })?;
@@ -156,6 +224,22 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
             quote! {}
         } else {
             quote! { .required() }
+        };
+        let auto_suffix = if is_autocomplete {
+            quote! { .autocomplete() }
+        } else {
+            quote! {}
+        };
+        let min_int_suffix = min_int.map(|v| quote! { .min_int(#v) });
+        let max_int_suffix = max_int.map(|v| quote! { .max_int(#v) });
+        let min_num_suffix = min_num.map(|v| quote! { .min_number(#v) });
+        let max_num_suffix = max_num.map(|v| quote! { .max_number(#v) });
+        let min_len_suffix = min_len.map(|v| quote! { .min_length(#v) });
+        let max_len_suffix = max_len.map(|v| quote! { .max_length(#v) });
+        let ct_suffix = if channel_types.is_empty() {
+            quote! {}
+        } else {
+            quote! { .channel_types([#(::cordex_model::channel::ChannelType::#channel_types),*]) }
         };
 
         if is_choice {
@@ -192,10 +276,33 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
             continue;
         }
 
+        if is_mentionable {
+            option_exprs.push(quote! {
+                ::cordex_interactions::CommandOption::mentionable(#opt_name, #description) #req_suffix
+            });
+            let parse_expr = if is_opt {
+                quote! {
+                    options.mentionable_opt(#opt_name)?.map(|m| match m {
+                        ::cordex_interactions::Mentionable::User(u) => u.user.id.cast(),
+                        ::cordex_interactions::Mentionable::Role(r) => r.id.cast(),
+                    })
+                }
+            } else {
+                quote! {
+                    match options.mentionable(#opt_name)? {
+                        ::cordex_interactions::Mentionable::User(u) => u.user.id.cast(),
+                        ::cordex_interactions::Mentionable::Role(r) => r.id.cast(),
+                    }
+                }
+            };
+            field_inits.push(quote! { #f_ident: #parse_expr });
+            continue;
+        }
+
         let type_name = last_segment_name(inner_ty).unwrap_or_default();
         let (opt_ctor, parse_expr) = match type_name.as_str() {
             "String" => (
-                quote! { ::cordex_interactions::CommandOption::string(#opt_name, #description) #req_suffix },
+                quote! { ::cordex_interactions::CommandOption::string(#opt_name, #description) #req_suffix #min_len_suffix #max_len_suffix #auto_suffix },
                 if is_opt {
                     quote! { options.string_opt(#opt_name)?.map(::std::borrow::ToOwned::to_owned) }
                 } else {
@@ -203,7 +310,7 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 },
             ),
             "i64" => (
-                quote! { ::cordex_interactions::CommandOption::integer(#opt_name, #description) #req_suffix },
+                quote! { ::cordex_interactions::CommandOption::integer(#opt_name, #description) #req_suffix #min_int_suffix #max_int_suffix #auto_suffix },
                 if is_opt {
                     quote! { options.integer_opt(#opt_name)? }
                 } else {
@@ -211,7 +318,7 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 },
             ),
             "f64" => (
-                quote! { ::cordex_interactions::CommandOption::number(#opt_name, #description) #req_suffix },
+                quote! { ::cordex_interactions::CommandOption::number(#opt_name, #description) #req_suffix #min_num_suffix #max_num_suffix #auto_suffix },
                 if is_opt {
                     quote! { options.number_opt(#opt_name)? }
                 } else {
@@ -235,7 +342,7 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 },
             ),
             "ChannelId" => (
-                quote! { ::cordex_interactions::CommandOption::channel(#opt_name, #description) #req_suffix },
+                quote! { ::cordex_interactions::CommandOption::channel(#opt_name, #description) #req_suffix #ct_suffix },
                 if is_opt {
                     quote! { options.channel_id_opt(#opt_name)? }
                 } else {
@@ -250,10 +357,18 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                     quote! { options.role_id(#opt_name)? }
                 },
             ),
+            "AttachmentId" => (
+                quote! { ::cordex_interactions::CommandOption::attachment(#opt_name, #description) #req_suffix },
+                if is_opt {
+                    quote! { options.attachment_opt(#opt_name)?.map(|a| a.id) }
+                } else {
+                    quote! { options.attachment(#opt_name)?.id }
+                },
+            ),
             _ => {
                 return Err(syn::Error::new_spanned(
                     inner_ty,
-                    "unsupported CommandArgs field type (expected String, i64, f64, bool, UserId, ChannelId, RoleId, or #[arg(choice)])",
+                    "unsupported CommandArgs field type (expected String, i64, f64, bool, UserId, ChannelId, RoleId, AttachmentId, #[arg(mentionable)], or #[arg(choice)])",
                 ));
             }
         };
@@ -274,6 +389,106 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 ::core::result::Result::Ok(Self {
                     #(#field_inits,)*
                 })
+            }
+        }
+    })
+}
+
+fn expand_subcommands(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
+    let ident = &input.ident;
+    let Data::Enum(data_enum) = &input.data else {
+        return Err(syn::Error::new_spanned(
+            ident,
+            "Subcommands can only be derived for enums",
+        ));
+    };
+
+    let mut sub_exprs = Vec::with_capacity(data_enum.variants.len());
+    let mut match_arms = Vec::with_capacity(data_enum.variants.len());
+
+    for variant in &data_enum.variants {
+        let v_ident = &variant.ident;
+        let mut sub_name = v_ident.to_string().to_lowercase();
+        let mut description =
+            extract_doc_comment(&variant.attrs).unwrap_or_else(|| sub_name.clone());
+
+        for attr in &variant.attrs {
+            if attr.path().is_ident("subcommand") {
+                attr.parse_nested_meta(|meta| {
+                    if meta.path.is_ident("name") {
+                        let val: Lit = meta.value()?.parse()?;
+                        if let Lit::Str(s) = val {
+                            sub_name = s.value();
+                        }
+                    } else if meta.path.is_ident("description") {
+                        let val: Lit = meta.value()?.parse()?;
+                        if let Lit::Str(s) = val {
+                            description = s.value();
+                        }
+                    }
+                    Ok(())
+                })?;
+            }
+        }
+
+        match &variant.fields {
+            Fields::Unit => {
+                sub_exprs.push(quote! {
+                    ::cordex_interactions::CommandOption::subcommand(#sub_name, #description)
+                });
+                match_arms.push(quote! {
+                    #sub_name => ::core::result::Result::Ok(Self::#v_ident)
+                });
+            }
+            Fields::Unnamed(unnamed) if unnamed.unnamed.len() == 1 => {
+                let inner_ty = &unnamed.unnamed[0].ty;
+                sub_exprs.push(quote! {
+                    {
+                        let mut sub = ::cordex_interactions::CommandOption::subcommand(#sub_name, #description);
+                        for opt in <#inner_ty as ::cordex_interactions::CommandArgs>::options() {
+                            sub = sub.option(opt);
+                        }
+                        sub
+                    }
+                });
+                match_arms.push(quote! {
+                    #sub_name => ::core::result::Result::Ok(Self::#v_ident(
+                        <#inner_ty as ::cordex_interactions::CommandArgs>::from_options(options)?
+                    ))
+                });
+            }
+            _ => {
+                return Err(syn::Error::new_spanned(
+                    variant,
+                    "Subcommands variants must be unit variants or single-field tuple variants `Variant(Args)`",
+                ));
+            }
+        }
+    }
+
+    Ok(quote! {
+        impl ::cordex_interactions::Subcommands for #ident {
+            fn subcommands() -> ::std::vec::Vec<::cordex_interactions::CommandOption> {
+                ::std::vec![#(#sub_exprs),*]
+            }
+
+            fn from_options(
+                options: &::cordex_interactions::CommandOptions<'_>,
+            ) -> ::core::result::Result<Self, ::cordex_interactions::InteractionError> {
+                let path = options.subcommand();
+                let name = path.last().copied().ok_or_else(|| {
+                    ::cordex_interactions::InteractionError::InvalidCommand(
+                        "missing subcommand".into(),
+                    )
+                })?;
+                match name {
+                    #(#match_arms,)*
+                    other => ::core::result::Result::Err(
+                        ::cordex_interactions::InteractionError::InvalidCommand(
+                            ::std::format!("unknown subcommand `{other}`").into(),
+                        ),
+                    ),
+                }
             }
         }
     })

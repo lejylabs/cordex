@@ -54,6 +54,7 @@ mod cooldown;
 mod health;
 mod middleware;
 mod module;
+mod prefix;
 mod scheduler;
 mod sync;
 
@@ -63,6 +64,7 @@ pub use health::CacheHealth;
 pub use health::{HealthSnapshot, ShardHealth};
 pub use middleware::Next;
 pub use module::BotModule;
+pub use prefix::{PrefixArgs, PrefixContext};
 pub use scheduler::{SchedulerHandle, ShutdownToken};
 
 use std::any::{Any, TypeId};
@@ -89,6 +91,7 @@ use cordex_model::message::AllowedMentions;
 
 pub use context::{
     AutocompleteContext, ButtonClicks, CollectorEndReason, CommandContext, ComponentContext,
+    EventCollector,
     Context, EventContext, MessageContext, ModalContext, ReadyContext,
 };
 
@@ -101,6 +104,7 @@ type ErrorHandler =
 type BeforeCommand =
     Arc<dyn Fn(CommandContext) -> Pin<Box<dyn Future<Output = Result<bool>> + Send>> + Send + Sync>;
 type CooldownMessage = Arc<dyn Fn(Duration) -> String + Send + Sync>;
+type DynamicPrefix = Arc<dyn Fn(&Message) -> Option<Box<str>> + Send + Sync>;
 type RouteParams = Box<[(Box<str>, Box<str>)]>;
 
 fn boxed<C, F, Fut>(f: F) -> Handler<C>
@@ -221,6 +225,9 @@ struct Handlers {
     modal_patterns: Vec<PatternRoute<ModalContext>>,
     unknown_component: Option<Handler<ComponentContext>>,
     unknown_modal: Option<Handler<ModalContext>>,
+    prefixes: Vec<Box<str>>,
+    dynamic_prefix: Option<DynamicPrefix>,
+    prefix_commands: HashMap<Box<str>, Handler<PrefixContext>>,
     message: Vec<Handler<MessageContext>>,
     ready: Vec<Handler<ReadyContext>>,
     event: Vec<Handler<EventContext>>,
@@ -917,6 +924,39 @@ impl Bot {
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
         self.handlers.unknown_modal = Some(boxed(handler));
+        self
+    }
+
+    /// Register a static text-command prefix (e.g. `"!"`). May be called
+    /// multiple times to accept multiple prefixes.
+    pub fn prefix(mut self, prefix: impl Into<Box<str>>) -> Self {
+        self.handlers.prefixes.push(prefix.into());
+        self
+    }
+
+    /// Register a dynamic per-message / per-guild prefix resolver.
+    pub fn dynamic_prefix<F>(mut self, resolver: F) -> Self
+    where
+        F: Fn(&Message) -> Option<Box<str>> + Send + Sync + 'static,
+    {
+        self.handlers.dynamic_prefix = Some(Arc::new(resolver));
+        self
+    }
+
+    /// Register a prefix/text command handler (case-insensitive command name).
+    ///
+    /// Automatically enables `GUILD_MESSAGES`, `DIRECT_MESSAGES`, and
+    /// `MESSAGE_CONTENT` intents.
+    pub fn prefix_command<F, Fut>(mut self, name: &str, handler: F) -> Self
+    where
+        F: Fn(PrefixContext) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.handlers
+            .prefix_commands
+            .insert(name.to_lowercase().into(), boxed(handler));
+        self.intents |=
+            Intents::GUILD_MESSAGES | Intents::DIRECT_MESSAGES | Intents::MESSAGE_CONTENT;
         self
     }
 
@@ -1979,11 +2019,48 @@ fn route_ready(ctx: &Context, ready: impl FnOnce() -> Arc<Ready>, me: Id<UserMar
 /// messages).
 fn route_message(ctx: &Context, message: impl FnOnce() -> Arc<Message>) {
     let handlers = &ctx.shared.handlers.message;
-    if handlers.is_empty() {
+    let has_prefix = !ctx.shared.handlers.prefix_commands.is_empty();
+    if handlers.is_empty() && !has_prefix {
         return;
     }
     let message = message();
     if ctx.shared.me.get() == Some(&message.author.id) {
+        return;
+    }
+    if has_prefix && !message.author.bot {
+        let matched_prefix = ctx
+            .shared
+            .handlers
+            .dynamic_prefix
+            .as_ref()
+            .and_then(|f| f(&message))
+            .or_else(|| {
+                ctx.shared
+                    .handlers
+                    .prefixes
+                    .iter()
+                    .find(|p| message.content.starts_with(p.as_ref()))
+                    .cloned()
+            });
+        if let Some(prefix) = matched_prefix
+            && let Some((cmd_name, raw_args)) = prefix::split_command(&message.content, &prefix)
+            && let Some(handler) = ctx
+                .shared
+                .handlers
+                .prefix_commands
+                .get(cmd_name.as_str())
+        {
+            let pctx = PrefixContext {
+                ctx: ctx.clone(),
+                message: (*message).clone(),
+                prefix,
+                command: cmd_name.into(),
+                raw_args: raw_args.into(),
+            };
+            spawn_guarded("prefix_command", ctx.clone(), handler(pctx));
+        }
+    }
+    if handlers.is_empty() {
         return;
     }
     if !ctx.shared.has_message_content_intent

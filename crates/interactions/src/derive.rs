@@ -22,3 +22,12 @@ pub trait CommandArgs: Sized {
     /// Extract typed arguments from incoming [`CommandOptions`].
     fn from_options(options: &CommandOptions<'_>) -> Result<Self, InteractionError>;
 }
+
+/// Enum whose variants map to Discord slash-command subcommands.
+pub trait Subcommands: Sized {
+    /// Subcommand option definitions to attach to a [`Command`](crate::Command).
+    fn subcommands() -> Vec<CommandOption>;
+
+    /// Parse the invoked subcommand and its options into a variant.
+    fn from_options(options: &CommandOptions<'_>) -> Result<Self, InteractionError>;
+}

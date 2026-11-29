@@ -16,14 +16,21 @@ use crate::error::HttpError;
 
 /// Response as collected by the transport (body already buffered).
 #[derive(Debug, Clone)]
-pub(crate) struct RawResponse {
+pub struct RawResponse {
+    /// HTTP status code.
     pub status: StatusCode,
+    /// Response headers.
     pub headers: HeaderMap,
+    /// Buffered response body.
     pub body: Bytes,
 }
 
-/// Outgoing HTTP. Production uses hyper; tests inject a mock.
-pub(crate) trait Transport: Send + Sync + 'static {
+/// Outgoing HTTP transport.
+///
+/// Production uses hyper + rustls; custom implementations allow plugging in
+/// proxies, mocks, or `wasm32` `fetch` adapters.
+pub trait Transport: Send + Sync + 'static {
+    /// Send a single HTTP request and return the buffered [`RawResponse`].
     fn send(
         &self,
         request: Request<Bytes>,
