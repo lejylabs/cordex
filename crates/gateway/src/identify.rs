@@ -264,8 +264,8 @@ mod redis_queue {
             Box::pin(async move {
                 loop {
                     let this = self.clone();
-                    let res = tokio::task::spawn_blocking(move || this.try_acquire_sync(bucket))
-                        .await;
+                    let res =
+                        tokio::task::spawn_blocking(move || this.try_acquire_sync(bucket)).await;
                     match res {
                         Ok(Ok(None)) => return,
                         Ok(Ok(Some(wait_ms))) => sleep(Duration::from_millis(wait_ms)).await,

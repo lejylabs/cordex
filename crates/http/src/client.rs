@@ -257,6 +257,8 @@ pub struct ClientBuilder {
     invalid_reject_at: u32,
     limiter: Option<Arc<dyn RateLimiter>>,
     transport: Option<Arc<dyn Transport>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    proxy: Option<crate::proxy::ProxyConfig>,
     default_allowed_mentions: Option<AllowedMentions>,
     http1_only: bool,
 }
@@ -279,6 +281,8 @@ impl ClientBuilder {
             invalid_reject_at: crate::limiter::DEFAULT_REJECT_AT,
             limiter: None,
             transport: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            proxy: None,
             default_allowed_mentions: None,
             http1_only: false,
         }
@@ -301,6 +305,15 @@ impl ClientBuilder {
             path.into(),
             self.max_body,
         )));
+        self
+    }
+
+    /// Route all outbound HTTP/HTTPS requests through an HTTP `CONNECT` or
+    /// SOCKS5 proxy.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[must_use]
+    pub fn proxy(mut self, proxy: crate::proxy::ProxyConfig) -> Self {
+        self.proxy = Some(proxy);
         self
     }
 
@@ -424,13 +437,27 @@ impl ClientBuilder {
             ));
         }
 
-        let transport = match self.transport {
+        let transport: Arc<dyn Transport> = match self.transport {
             Some(t) => t,
-            None => Arc::new(HyperTransport::new(
-                self.connect_timeout,
-                self.max_body,
-                self.http1_only,
-            )?),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => match self.proxy {
+                Some(proxy) => Arc::new(crate::proxy::ProxyTransport::new(
+                    proxy,
+                    self.connect_timeout,
+                    self.max_body,
+                )?),
+                None => Arc::new(HyperTransport::new(
+                    self.connect_timeout,
+                    self.max_body,
+                    self.http1_only,
+                )?),
+            },
+            #[cfg(target_arch = "wasm32")]
+            None => {
+                return Err(HttpError::validation(
+                    "on wasm32 targets, configure a custom Transport via ClientBuilder::custom_transport",
+                ));
+            }
         };
         let limiter = self
             .limiter

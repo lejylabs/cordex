@@ -172,14 +172,21 @@ impl RedisCache {
     }
 
     /// Fetch a cached guild [`Role`].
-    pub fn role(&self, guild_id: GuildId, role_id: RoleId) -> Result<Option<Role>, redis::RedisError> {
+    pub fn role(
+        &self,
+        guild_id: GuildId,
+        role_id: RoleId,
+    ) -> Result<Option<Role>, redis::RedisError> {
         self.get_json(&format!("{}:role:{guild_id}:{role_id}", self.prefix))
     }
 
     /// Store a [`Message`].
     pub fn set_message(&self, message: &Message) -> Result<(), redis::RedisError> {
         self.set_json(
-            &format!("{}:message:{}:{}", self.prefix, message.channel_id, message.id),
+            &format!(
+                "{}:message:{}:{}",
+                self.prefix, message.channel_id, message.id
+            ),
             message,
         )
     }
@@ -190,7 +197,10 @@ impl RedisCache {
         channel_id: ChannelId,
         message_id: MessageId,
     ) -> Result<Option<Message>, redis::RedisError> {
-        self.get_json(&format!("{}:message:{channel_id}:{message_id}", self.prefix))
+        self.get_json(&format!(
+            "{}:message:{channel_id}:{message_id}",
+            self.prefix
+        ))
     }
 
     /// Apply a gateway [`Event`] to the Redis cache.
@@ -210,15 +220,17 @@ impl RedisCache {
                 }
                 Ok(())
             }
-            Event::GuildMemberRemove(m) => {
-                self.del_key(&format!("{}:member:{}:{}", self.prefix, m.guild_id, m.user.id))
-            }
+            Event::GuildMemberRemove(m) => self.del_key(&format!(
+                "{}:member:{}:{}",
+                self.prefix, m.guild_id, m.user.id
+            )),
             Event::GuildRoleCreate(r) | Event::GuildRoleUpdate(r) => {
                 self.set_role(r.guild_id, &r.role)
             }
-            Event::GuildRoleDelete(r) => {
-                self.del_key(&format!("{}:role:{}:{}", self.prefix, r.guild_id, r.role_id))
-            }
+            Event::GuildRoleDelete(r) => self.del_key(&format!(
+                "{}:role:{}:{}",
+                self.prefix, r.guild_id, r.role_id
+            )),
             Event::MessageCreate(m) => self.set_message(m),
             Event::MessageDelete(m) => self.del_key(&format!(
                 "{}:message:{}:{}",

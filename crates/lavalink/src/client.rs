@@ -331,7 +331,9 @@ impl LavalinkClient {
     pub async fn version(&self) -> Result<Box<str>, LavalinkError> {
         let url = format!("{}/v4/version", self.inner.config.http_base_url());
         let bytes = self.send_raw(Method::GET, &url, None::<&()>).await?;
-        Ok(String::from_utf8_lossy(&bytes).into_owned().into_boxed_str())
+        Ok(String::from_utf8_lossy(&bytes)
+            .into_owned()
+            .into_boxed_str())
     }
 
     /// Fetch Lavalink route-planner status (`GET /v4/routeplanner/status`).

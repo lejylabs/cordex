@@ -266,7 +266,9 @@ impl OAuth2Client {
     }
 
     /// Fetch the authenticated user's connections (`GET /users/@me/connections`, requires `connections` scope).
-    pub async fn current_user_connections(access_token: &str) -> Result<Vec<Connection>, HttpError> {
+    pub async fn current_user_connections(
+        access_token: &str,
+    ) -> Result<Vec<Connection>, HttpError> {
         let client = Self::bearer_client(access_token)?;
         client
             .get(Route::raw("/users/@me/connections", ()))
@@ -481,7 +483,9 @@ mod tests {
             &guild_http,
             GuildId::from(NonZeroU64::MIN),
             UserId::from(NonZeroU64::MIN),
-            &AddGuildMember::new("user_token").nick("NewNick").mute(false),
+            &AddGuildMember::new("user_token")
+                .nick("NewNick")
+                .mute(false),
         )
         .await;
         assert!(matches!(added, Ok(None)));

@@ -2,14 +2,22 @@
 
 use std::future::Future;
 use std::pin::Pin;
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::Duration;
 
-use bytes::{Bytes, BytesMut};
+use bytes::Bytes;
+#[cfg(not(target_arch = "wasm32"))]
+use bytes::BytesMut;
 use http::{HeaderMap, Request, StatusCode};
+#[cfg(not(target_arch = "wasm32"))]
 use http_body_util::{BodyExt, Full};
+#[cfg(not(target_arch = "wasm32"))]
 use hyper::body::Incoming;
+#[cfg(not(target_arch = "wasm32"))]
 use hyper_util::client::legacy::Client as HyperClient;
+#[cfg(not(target_arch = "wasm32"))]
 use hyper_util::client::legacy::connect::HttpConnector;
+#[cfg(not(target_arch = "wasm32"))]
 use hyper_util::rt::{TokioExecutor, TokioTimer};
 
 use crate::error::HttpError;
@@ -37,11 +45,13 @@ pub trait Transport: Send + Sync + 'static {
     ) -> Pin<Box<dyn Future<Output = Result<RawResponse, HttpError>> + Send + '_>>;
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct HyperTransport {
     client: HyperClient<hyper_rustls::HttpsConnector<HttpConnector>, Full<Bytes>>,
     max_body: usize,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl HyperTransport {
     pub(crate) fn new(
         connect_timeout: Duration,
@@ -91,6 +101,7 @@ impl HyperTransport {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Transport for HyperTransport {
     fn send(
         &self,
@@ -116,7 +127,8 @@ impl Transport for HyperTransport {
     }
 }
 
-async fn collect_limited(body: Incoming, limit: usize) -> Result<Bytes, HttpError> {
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) async fn collect_limited(body: Incoming, limit: usize) -> Result<Bytes, HttpError> {
     let mut out = BytesMut::new();
     let mut body = std::pin::pin!(body);
     while let Some(frame) = body.frame().await {

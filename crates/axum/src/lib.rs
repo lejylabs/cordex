@@ -113,7 +113,10 @@ pub fn bot_interactions_router(public_key: PublicKey, bot: Arc<OfflineBot>) -> R
     interactions_router(public_key, move |interaction| {
         let bot = Arc::clone(&bot);
         async move {
-            bot.dispatch(ShardId::one(), Event::InteractionCreate(Box::new(interaction)));
+            bot.dispatch(
+                ShardId::one(),
+                Event::InteractionCreate(Box::new(interaction)),
+            );
             StatusCode::ACCEPTED.into_response()
         }
     })

@@ -497,22 +497,27 @@ impl Context {
         message_id: Id<MessageMarker>,
         timeout: Duration,
     ) -> EventCollector<ComponentContext> {
-        let events = self.shared.standby.wait_for_stream(move |event| match event {
-            Event::InteractionCreate(i) => {
-                i.kind == InteractionType::MessageComponent
-                    && i.message.as_ref().is_some_and(|m| m.id == message_id)
-                    && matches!(
-                        i.data.as_ref(),
-                        Some(cordex_model::interaction::InteractionData::MessageComponent(c))
-                            if matches!(c.component_type, 3 | 5 | 6 | 7 | 8)
-                    )
-            }
-            _ => false,
-        });
+        let events = self
+            .shared
+            .standby
+            .wait_for_stream(move |event| match event {
+                Event::InteractionCreate(i) => {
+                    i.kind == InteractionType::MessageComponent
+                        && i.message.as_ref().is_some_and(|m| m.id == message_id)
+                        && matches!(
+                            i.data.as_ref(),
+                            Some(cordex_model::interaction::InteractionData::MessageComponent(c))
+                                if matches!(c.component_type, 3 | 5 | 6 | 7 | 8)
+                        )
+                }
+                _ => false,
+            });
         let ctx = self.clone();
-        EventCollector::new(events, Some(tokio::time::Instant::now() + timeout), move |ev| {
-            ctx.component_context(ev)
-        })
+        EventCollector::new(
+            events,
+            Some(tokio::time::Instant::now() + timeout),
+            move |ev| ctx.component_context(ev),
+        )
     }
 
     /// Collect messages in `channel_id` until `timeout` expires, an optional
@@ -526,16 +531,21 @@ impl Context {
         channel_id: Id<ChannelMarker>,
         timeout: Duration,
     ) -> EventCollector<Message> {
-        let events = self.shared.standby.wait_for_stream(move |event| match event {
-            Event::MessageCreate(m) => m.channel_id == channel_id,
-            _ => false,
-        });
-        EventCollector::new(events, Some(tokio::time::Instant::now() + timeout), |ev| {
-            match ev {
+        let events = self
+            .shared
+            .standby
+            .wait_for_stream(move |event| match event {
+                Event::MessageCreate(m) => m.channel_id == channel_id,
+                _ => false,
+            });
+        EventCollector::new(
+            events,
+            Some(tokio::time::Instant::now() + timeout),
+            |ev| match ev {
                 Event::MessageCreate(m) => Some(*m),
                 _ => None,
-            }
-        })
+            },
+        )
     }
 
     /// Collect reactions added to `message_id` until `timeout` expires, an
@@ -548,16 +558,21 @@ impl Context {
         message_id: Id<MessageMarker>,
         timeout: Duration,
     ) -> EventCollector<MessageReactionAdd> {
-        let events = self.shared.standby.wait_for_stream(move |event| match event {
-            Event::MessageReactionAdd(r) => r.message_id == message_id,
-            _ => false,
-        });
-        EventCollector::new(events, Some(tokio::time::Instant::now() + timeout), |ev| {
-            match ev {
+        let events = self
+            .shared
+            .standby
+            .wait_for_stream(move |event| match event {
+                Event::MessageReactionAdd(r) => r.message_id == message_id,
+                _ => false,
+            });
+        EventCollector::new(
+            events,
+            Some(tokio::time::Instant::now() + timeout),
+            |ev| match ev {
                 Event::MessageReactionAdd(r) => Some(*r),
                 _ => None,
-            }
-        })
+            },
+        )
     }
 }
 

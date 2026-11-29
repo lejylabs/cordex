@@ -61,8 +61,8 @@ macros = ["cordex-interactions?/macros"]
 postgres-types = ["cordex-model/postgres-types"]
 # Direct SQLite (`rusqlite`) `ToSql`/`FromSql` for `Id<T>`, `Permissions`, `Timestamp`, `ImageHash`.
 rusqlite = ["cordex-model/rusqlite"]
-# Direct Redis conversions in `cordex-model`, `RedisSessionStore` / `RedisIdentifyQueue` in `cordex-gateway`, and `RedisCache` in `cordex-cache`.
-redis = ["cordex-model/redis", "cordex-gateway?/redis", "cordex-cache?/redis"]
+# Direct Redis conversions in `cordex-model`, `RedisRateLimiter` in `cordex-http`, `RedisSessionStore` / `RedisIdentifyQueue` in `cordex-gateway`, and `RedisCache` in `cordex-cache`.
+redis = ["cordex-model/redis", "cordex-http?/redis", "cordex-gateway?/redis", "cordex-cache?/redis"]
 # Direct MySQL/MariaDB (`mysql_common`) value conversions.
 mysql = ["cordex-model/mysql"]
 # Opt-in SIMD-accelerated JSON deserialization (`simd-json`).

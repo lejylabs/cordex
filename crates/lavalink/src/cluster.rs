@@ -88,7 +88,10 @@ impl LavalinkCluster {
     /// Return the assigned [`LavalinkClient`] for `guild_id`, or select the
     /// least-loaded ready node (failing over automatically if the previously
     /// assigned node is no longer ready).
-    pub fn node_for_guild(&self, guild_id: Id<GuildMarker>) -> Result<LavalinkClient, LavalinkError> {
+    pub fn node_for_guild(
+        &self,
+        guild_id: Id<GuildMarker>,
+    ) -> Result<LavalinkClient, LavalinkError> {
         if let Some(&idx) = self.guild_nodes.read().get(&guild_id)
             && let Some(node) = self.nodes.get(idx)
             && node.is_ready()

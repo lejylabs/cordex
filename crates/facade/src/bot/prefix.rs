@@ -195,7 +195,8 @@ mod tests {
 
     #[test]
     fn prefix_args_parsing() {
-        let mut args = PrefixArgs::new(r#"<@!123456> "hello world" 42 <#999> <@&777> trailing text"#);
+        let mut args =
+            PrefixArgs::new(r#"<@!123456> "hello world" 42 <#999> <@&777> trailing text"#);
         assert_eq!(args.next_user_id().map(UserId::get), Some(123_456));
         assert_eq!(args.next_str(), Some("hello world"));
         assert_eq!(args.next_parse::<u32>(), Some(Ok(42)));

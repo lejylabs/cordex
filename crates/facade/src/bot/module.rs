@@ -506,6 +506,23 @@ impl BotModule {
         self
     }
 
+    /// Register a prefix/text command handler (case-insensitive command name).
+    ///
+    /// Automatically enables `GUILD_MESSAGES`, `DIRECT_MESSAGES`, and
+    /// `MESSAGE_CONTENT` intents.
+    pub fn prefix_command<F, Fut>(mut self, name: &str, handler: F) -> Self
+    where
+        F: Fn(super::PrefixContext) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.handlers
+            .prefix_commands
+            .insert(name.to_lowercase().into(), boxed(handler));
+        self.intents |=
+            Intents::GUILD_MESSAGES | Intents::DIRECT_MESSAGES | Intents::MESSAGE_CONTENT;
+        self
+    }
+
     /// Register an `around` middleware scoped strictly to commands in this module.
     pub fn around_command<F, Fut>(mut self, f: F) -> Self
     where

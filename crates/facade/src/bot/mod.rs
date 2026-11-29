@@ -91,8 +91,7 @@ use cordex_model::message::AllowedMentions;
 
 pub use context::{
     AutocompleteContext, ButtonClicks, CollectorEndReason, CommandContext, ComponentContext,
-    EventCollector,
-    Context, EventContext, MessageContext, ModalContext, ReadyContext,
+    Context, EventCollector, EventContext, MessageContext, ModalContext, ReadyContext,
 };
 
 use crate::{Error, Result};
@@ -280,6 +279,7 @@ impl Handlers {
     fn merge(&mut self, other: Self) {
         self.commands.extend(other.commands);
         self.command_cooldowns.extend(other.command_cooldowns);
+        self.prefix_commands.extend(other.prefix_commands);
         self.autocomplete.extend(other.autocomplete);
         self.components.extend(other.components);
         self.component_prefixes.extend(other.component_prefixes);
@@ -2044,11 +2044,7 @@ fn route_message(ctx: &Context, message: impl FnOnce() -> Arc<Message>) {
             });
         if let Some(prefix) = matched_prefix
             && let Some((cmd_name, raw_args)) = prefix::split_command(&message.content, &prefix)
-            && let Some(handler) = ctx
-                .shared
-                .handlers
-                .prefix_commands
-                .get(cmd_name.as_str())
+            && let Some(handler) = ctx.shared.handlers.prefix_commands.get(cmd_name.as_str())
         {
             let pctx = PrefixContext {
                 ctx: ctx.clone(),

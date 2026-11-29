@@ -1,12 +1,24 @@
 //! Pure-Rust HTTP `CONNECT` and SOCKS5 (RFC 1928 / RFC 1929) proxy support.
 
 use std::fmt;
+use std::future::Future;
+use std::io;
+use std::pin::Pin;
+use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use bytes::Bytes;
+use http::Request;
+use http_body_util::Full;
+use hyper_util::rt::TokioIo;
+use rustls::pki_types::ServerName;
+use rustls_platform_verifier::BuilderVerifierExt;
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, ReadBuf};
 use tokio::net::TcpStream;
 
 use crate::error::HttpError;
+use crate::transport::{RawResponse, Transport, collect_limited};
 
 /// Proxy protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -87,9 +99,9 @@ impl ProxyConfig {
                 .unwrap_or(default_port);
             (h, p)
         } else if let Some((h, p_str)) = host_port.rsplit_once(':') {
-            let p = p_str.parse::<u16>().map_err(|_| {
-                HttpError::validation(format!("invalid proxy port in `{url}`"))
-            })?;
+            let p = p_str
+                .parse::<u16>()
+                .map_err(|_| HttpError::validation(format!("invalid proxy port in `{url}`")))?;
             (h, p)
         } else {
             (host_port, default_port)
@@ -176,7 +188,9 @@ async fn http_connect_handshake(
     let mut byte = [0u8; 1];
     while !buf.ends_with(b"\r\n\r\n") {
         if buf.len() >= 8192 {
-            return Err(HttpError::transport("proxy CONNECT response header too large"));
+            return Err(HttpError::transport(
+                "proxy CONNECT response header too large",
+            ));
         }
         let n = stream.read(&mut byte).await.map_err(HttpError::transport)?;
         if n == 0 {
@@ -246,7 +260,10 @@ async fn socks5_handshake(
             auth.extend_from_slice(user);
             auth.push(u8::try_from(pass.len()).unwrap_or(255));
             auth.extend_from_slice(pass);
-            stream.write_all(&auth).await.map_err(HttpError::transport)?;
+            stream
+                .write_all(&auth)
+                .await
+                .map_err(HttpError::transport)?;
 
             let mut auth_resp = [0u8; 2];
             stream
@@ -325,6 +342,211 @@ fn base64_encode(input: &[u8]) -> String {
         }
     }
     out
+}
+
+/// [`Transport`] that tunnels outbound HTTP/HTTPS requests through an HTTP
+/// `CONNECT` or SOCKS5 proxy.
+pub(crate) struct ProxyTransport {
+    config: ProxyConfig,
+    tls: Arc<rustls::ClientConfig>,
+    connect_timeout: Duration,
+    max_body: usize,
+}
+
+impl ProxyTransport {
+    pub(crate) fn new(
+        config: ProxyConfig,
+        connect_timeout: Duration,
+        max_body: usize,
+    ) -> Result<Self, HttpError> {
+        let tls = rustls::ClientConfig::builder_with_provider(Arc::new(
+            rustls::crypto::aws_lc_rs::default_provider(),
+        ))
+        .with_safe_default_protocol_versions()
+        .map_err(HttpError::transport)?
+        .with_platform_verifier()
+        .map_err(HttpError::transport)?
+        .with_no_client_auth();
+        Ok(Self {
+            config,
+            tls: Arc::new(tls),
+            connect_timeout,
+            max_body,
+        })
+    }
+}
+
+impl Transport for ProxyTransport {
+    fn send(
+        &self,
+        request: Request<Bytes>,
+    ) -> Pin<Box<dyn Future<Output = Result<RawResponse, HttpError>> + Send + '_>> {
+        let max_body = self.max_body;
+        Box::pin(async move {
+            let is_https = request.uri().scheme_str() != Some("http");
+            let host = request
+                .uri()
+                .host()
+                .ok_or_else(|| HttpError::validation("request URI missing host"))?
+                .to_owned();
+            let port = request
+                .uri()
+                .port_u16()
+                .unwrap_or(if is_https { 443 } else { 80 });
+
+            let stream = self
+                .config
+                .connect(&host, port, self.connect_timeout)
+                .await?;
+
+            let response = if is_https {
+                let server_name = ServerName::try_from(host)
+                    .map_err(|_| HttpError::validation("invalid TLS server name"))?;
+                let conn = rustls::ClientConnection::new(Arc::clone(&self.tls), server_name)
+                    .map_err(HttpError::transport)?;
+                let tls_stream = SyncTlsStream { tcp: stream, conn };
+                let (mut sender, h1) =
+                    hyper::client::conn::http1::handshake(TokioIo::new(tls_stream))
+                        .await
+                        .map_err(HttpError::transport)?;
+                tokio::spawn(async move {
+                    let _ = h1.await;
+                });
+                sender
+                    .send_request(request.map(Full::new))
+                    .await
+                    .map_err(HttpError::transport)?
+            } else {
+                let (mut sender, h1) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+                    .await
+                    .map_err(HttpError::transport)?;
+                tokio::spawn(async move {
+                    let _ = h1.await;
+                });
+                sender
+                    .send_request(request.map(Full::new))
+                    .await
+                    .map_err(HttpError::transport)?
+            };
+
+            let status = response.status();
+            let headers = response.headers().clone();
+            let body = collect_limited(response.into_body(), max_body).await?;
+            Ok(RawResponse {
+                status,
+                headers,
+                body,
+            })
+        })
+    }
+}
+
+/// Minimal safe async TLS adapter over `TcpStream` + `rustls::ClientConnection`.
+struct SyncTlsStream {
+    tcp: TcpStream,
+    conn: rustls::ClientConnection,
+}
+
+struct PollIo<'a, 'b> {
+    tcp: Pin<&'a mut TcpStream>,
+    cx: &'a mut Context<'b>,
+}
+
+impl io::Read for PollIo<'_, '_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let mut rbuf = ReadBuf::new(buf);
+        match self.tcp.as_mut().poll_read(self.cx, &mut rbuf) {
+            Poll::Ready(Ok(())) => Ok(rbuf.filled().len()),
+            Poll::Ready(Err(e)) => Err(e),
+            Poll::Pending => Err(io::Error::from(io::ErrorKind::WouldBlock)),
+        }
+    }
+}
+
+impl io::Write for PollIo<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        match self.tcp.as_mut().poll_write(self.cx, buf) {
+            Poll::Ready(Ok(n)) => Ok(n),
+            Poll::Ready(Err(e)) => Err(e),
+            Poll::Pending => Err(io::Error::from(io::ErrorKind::WouldBlock)),
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        match self.tcp.as_mut().poll_flush(self.cx) {
+            Poll::Ready(Ok(())) => Ok(()),
+            Poll::Ready(Err(e)) => Err(e),
+            Poll::Pending => Err(io::Error::from(io::ErrorKind::WouldBlock)),
+        }
+    }
+}
+
+impl AsyncRead for SyncTlsStream {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let mut io = PollIo {
+            tcp: Pin::new(&mut this.tcp),
+            cx,
+        };
+        let mut stream = rustls::Stream::new(&mut this.conn, &mut io);
+        match io::Read::read(&mut stream, buf.initialize_unfilled()) {
+            Ok(n) => {
+                buf.advance(n);
+                Poll::Ready(Ok(()))
+            }
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
+            Err(e) => Poll::Ready(Err(e)),
+        }
+    }
+}
+
+impl AsyncWrite for SyncTlsStream {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = self.get_mut();
+        let mut io = PollIo {
+            tcp: Pin::new(&mut this.tcp),
+            cx,
+        };
+        let mut stream = rustls::Stream::new(&mut this.conn, &mut io);
+        match io::Write::write(&mut stream, buf) {
+            Ok(n) => Poll::Ready(Ok(n)),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
+            Err(e) => Poll::Ready(Err(e)),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        let mut io = PollIo {
+            tcp: Pin::new(&mut this.tcp),
+            cx,
+        };
+        let mut stream = rustls::Stream::new(&mut this.conn, &mut io);
+        match io::Write::flush(&mut stream) {
+            Ok(()) => Poll::Ready(Ok(())),
+            Err(e) if e.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
+            Err(e) => Poll::Ready(Err(e)),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let this = self.get_mut();
+        this.conn.send_close_notify();
+        let mut io = PollIo {
+            tcp: Pin::new(&mut this.tcp),
+            cx,
+        };
+        let _ = this.conn.write_tls(&mut io);
+        Pin::new(&mut this.tcp).poll_shutdown(cx)
+    }
 }
 
 #[cfg(test)]

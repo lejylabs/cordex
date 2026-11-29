@@ -29,12 +29,12 @@ pub use connection::{
 };
 pub use error::GatewayError;
 pub use event_flags::EventTypeFlags;
+#[cfg(feature = "redis")]
+pub use identify::RedisIdentifyQueue;
 pub use identify::{
     IDENTIFY_INTERVAL, IDENTIFY_MARGIN, IDENTIFY_SPACING, IdentifyQueue, ImmediateIdentifyQueue,
     LocalIdentifyQueue,
 };
-#[cfg(feature = "redis")]
-pub use identify::RedisIdentifyQueue;
 pub use manager::{
     AutoShardingConfig, ManagerEvents, ShardManager, ShardManagerBuilder, cluster_shard_range,
 };

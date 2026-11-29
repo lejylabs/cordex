@@ -23,25 +23,34 @@ http2 = ["hyper/http2", "hyper-util/http2", "hyper-rustls/http2"]
 metrics = ["dep:metrics"]
 # Discord OAuth2 client (authorize URLs, token exchange/refresh/revoke, bearer endpoints).
 oauth2 = []
+# Distributed Redis-backed `RateLimiter` for multi-process bots.
+redis = ["dep:redis"]
 
 [dependencies]
 cordex-model.workspace = true
 metrics = { workspace = true, optional = true }
+redis = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
 bytes.workspace = true
 http.workspace = true
+parking_lot.workspace = true
+percent-encoding.workspace = true
+fastrand.workspace = true
+tracing.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio = { workspace = true, features = ["io-util"] }
 hyper.workspace = true
 hyper-util.workspace = true
 http-body-util.workspace = true
 hyper-rustls.workspace = true
 rustls.workspace = true
-parking_lot.workspace = true
-percent-encoding.workspace = true
-fastrand.workspace = true
-tracing.workspace = true
+rustls-platform-verifier.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { version = "1.54.1", default-features = false, features = ["sync", "time", "macros"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
