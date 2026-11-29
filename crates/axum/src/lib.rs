@@ -103,7 +103,7 @@ where
 
 /// Build an Axum [`Router`] that bridges verified Discord HTTP interactions
 /// (`POST /`) directly into a [`cordex::bot::OfflineBot`] (built via
-/// [`cordex::Bot::into_offline`]).
+/// [`cordex::bot::Bot::into_offline`]).
 ///
 /// Automatically verifies Ed25519 signatures, responds to `PING` (`type = 1`)
 /// with `PONG` (`{"type": 1}`), and dispatches all other interactions
