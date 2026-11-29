@@ -277,15 +277,7 @@ async fn socks5_handshake(
         _ => return Err(HttpError::transport("SOCKS5 proxy rejected auth methods")),
     }
 
-    let host_bytes = host.as_bytes();
-    if host_bytes.len() > 255 {
-        return Err(HttpError::transport("SOCKS5 target hostname too long"));
-    }
-    let mut req = Vec::with_capacity(7 + host_bytes.len());
-    req.extend_from_slice(&[0x05, 0x01, 0x00, 0x03]);
-    req.push(u8::try_from(host_bytes.len()).unwrap_or(255));
-    req.extend_from_slice(host_bytes);
-    req.extend_from_slice(&port.to_be_bytes());
+    let req = build_socks5_connect_request(host, port)?;
     stream.write_all(&req).await.map_err(HttpError::transport)?;
 
     let mut head = [0u8; 4];
@@ -318,6 +310,32 @@ async fn socks5_handshake(
         .await
         .map_err(HttpError::transport)?;
     Ok(())
+}
+
+fn build_socks5_connect_request(host: &str, port: u16) -> Result<Vec<u8>, HttpError> {
+    let mut req = Vec::with_capacity(22);
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        match ip {
+            std::net::IpAddr::V4(v4) => {
+                req.extend_from_slice(&[0x05, 0x01, 0x00, 0x01]);
+                req.extend_from_slice(&v4.octets());
+            }
+            std::net::IpAddr::V6(v6) => {
+                req.extend_from_slice(&[0x05, 0x01, 0x00, 0x04]);
+                req.extend_from_slice(&v6.octets());
+            }
+        }
+    } else {
+        let host_bytes = host.as_bytes();
+        if host_bytes.len() > 255 {
+            return Err(HttpError::transport("SOCKS5 target hostname too long"));
+        }
+        req.extend_from_slice(&[0x05, 0x01, 0x00, 0x03]);
+        req.push(u8::try_from(host_bytes.len()).unwrap_or(255));
+        req.extend_from_slice(host_bytes);
+    }
+    req.extend_from_slice(&port.to_be_bytes());
+    Ok(req)
 }
 
 fn base64_encode(input: &[u8]) -> String {
@@ -383,16 +401,33 @@ impl Transport for ProxyTransport {
     ) -> Pin<Box<dyn Future<Output = Result<RawResponse, HttpError>> + Send + '_>> {
         let max_body = self.max_body;
         Box::pin(async move {
+            let mut request = request;
             let is_https = request.uri().scheme_str() != Some("http");
             let host = request
                 .uri()
                 .host()
                 .ok_or_else(|| HttpError::validation("request URI missing host"))?
                 .to_owned();
-            let port = request
+            let default_port = if is_https { 443 } else { 80 };
+            let port = request.uri().port_u16().unwrap_or(default_port);
+
+            if !request.headers().contains_key(http::header::HOST) {
+                let host_header = if port == default_port {
+                    host.clone()
+                } else {
+                    format!("{host}:{port}")
+                };
+                if let Ok(val) = http::HeaderValue::from_str(&host_header) {
+                    request.headers_mut().insert(http::header::HOST, val);
+                }
+            }
+            let origin_uri = request
                 .uri()
-                .port_u16()
-                .unwrap_or(if is_https { 443 } else { 80 });
+                .path_and_query()
+                .map_or("/", http::uri::PathAndQuery::as_str);
+            if let Ok(uri) = origin_uri.parse() {
+                *request.uri_mut() = uri;
+            }
 
             let stream = self
                 .config

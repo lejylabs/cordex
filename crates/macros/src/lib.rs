@@ -180,17 +180,39 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                     } else if meta.path.is_ident("autocomplete") {
                         is_autocomplete = true;
                     } else if meta.path.is_ident("min_value") {
-                        let val: Lit = meta.value()?.parse()?;
+                        let input = meta.value()?;
+                        let neg = input.peek(syn::Token![-]);
+                        if neg {
+                            let _: syn::Token![-] = input.parse()?;
+                        }
+                        let val: Lit = input.parse()?;
                         match val {
-                            Lit::Int(i) => min_int = Some(i.base10_parse()?),
-                            Lit::Float(f) => min_num = Some(f.base10_parse()?),
+                            Lit::Int(i) => {
+                                let v: i64 = i.base10_parse()?;
+                                min_int = Some(if neg { -v } else { v });
+                            }
+                            Lit::Float(f) => {
+                                let v: f64 = f.base10_parse()?;
+                                min_num = Some(if neg { -v } else { v });
+                            }
                             _ => return Err(meta.error("expected integer or float literal")),
                         }
                     } else if meta.path.is_ident("max_value") {
-                        let val: Lit = meta.value()?.parse()?;
+                        let input = meta.value()?;
+                        let neg = input.peek(syn::Token![-]);
+                        if neg {
+                            let _: syn::Token![-] = input.parse()?;
+                        }
+                        let val: Lit = input.parse()?;
                         match val {
-                            Lit::Int(i) => max_int = Some(i.base10_parse()?),
-                            Lit::Float(f) => max_num = Some(f.base10_parse()?),
+                            Lit::Int(i) => {
+                                let v: i64 = i.base10_parse()?;
+                                max_int = Some(if neg { -v } else { v });
+                            }
+                            Lit::Float(f) => {
+                                let v: f64 = f.base10_parse()?;
+                                max_num = Some(if neg { -v } else { v });
+                            }
                             _ => return Err(meta.error("expected integer or float literal")),
                         }
                     } else if meta.path.is_ident("min_length") {

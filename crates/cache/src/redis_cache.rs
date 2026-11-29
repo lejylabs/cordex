@@ -206,6 +206,9 @@ impl RedisCache {
     /// Apply a gateway [`Event`] to the Redis cache.
     pub fn update(&self, event: &Event) -> Result<(), redis::RedisError> {
         match event {
+            Event::GuildCreate(cordex_model::gateway::event::GuildCreate::Available(avail)) => {
+                self.set_guild(&avail.guild)
+            }
             Event::GuildUpdate(g) => self.set_guild(g),
             Event::GuildDelete(g) => self.del_key(&format!("{}:guild:{}", self.prefix, g.id)),
             Event::ChannelCreate(c) | Event::ChannelUpdate(c) => self.set_channel(c),
@@ -231,7 +234,7 @@ impl RedisCache {
                 "{}:role:{}:{}",
                 self.prefix, r.guild_id, r.role_id
             )),
-            Event::MessageCreate(m) => self.set_message(m),
+            Event::MessageCreate(m) | Event::MessageUpdate(m) => self.set_message(m),
             Event::MessageDelete(m) => self.del_key(&format!(
                 "{}:message:{}:{}",
                 self.prefix, m.channel_id, m.id

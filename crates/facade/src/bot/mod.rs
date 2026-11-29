@@ -1164,7 +1164,7 @@ impl Bot {
         {
             names.push("INTERACTION_CREATE");
         }
-        if !h.message.is_empty() {
+        if !h.message.is_empty() || !h.prefix_commands.is_empty() {
             names.push("MESSAGE_CREATE");
         }
         if !h.guild_create.is_empty() {

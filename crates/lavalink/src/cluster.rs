@@ -14,7 +14,7 @@ use crate::model::{LavalinkEvent, NodeConfig, NodeStats};
 struct ClusterNode {
     name: Box<str>,
     client: LavalinkClient,
-    last_stats: RwLock<Option<NodeStats>>,
+    last_stats: Arc<RwLock<Option<NodeStats>>>,
 }
 
 impl ClusterNode {
@@ -48,17 +48,17 @@ impl LavalinkCluster {
         let mut nodes = Vec::new();
         for (name, cfg) in configs {
             let client = LavalinkClient::connect(cfg)?;
+            let last_stats = Arc::new(RwLock::new(None));
             let node = Arc::new(ClusterNode {
                 name: name.into(),
                 client: client.clone(),
-                last_stats: RwLock::new(None),
+                last_stats: Arc::clone(&last_stats),
             });
-            let stats_node = Arc::clone(&node);
             let mut rx = client.subscribe();
             tokio::spawn(async move {
                 while let Ok(event) = rx.recv().await {
                     if let LavalinkEvent::Stats(stats) = event {
-                        *stats_node.last_stats.write() = Some(stats);
+                        *last_stats.write() = Some(stats);
                     }
                 }
             });

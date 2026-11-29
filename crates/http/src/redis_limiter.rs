@@ -106,17 +106,24 @@ impl RedisRateLimiter {
         let sec_key = format!("{}:global:{now_sec}", self.prefix);
 
         self.with_conn(|conn| {
-            let global_pttl: i64 = redis::cmd("PTTL").arg(&global_block_key).query(conn)?;
+            let (global_pttl, route_pttl, count): (i64, i64, u32) = redis::pipe()
+                .cmd("PTTL")
+                .arg(&global_block_key)
+                .cmd("PTTL")
+                .arg(route_key)
+                .cmd("INCR")
+                .arg(&sec_key)
+                .cmd("EXPIRE")
+                .arg(&sec_key)
+                .arg(2u64)
+                .arg("NX")
+                .ignore()
+                .query(conn)?;
             if global_pttl > 0 {
                 return Ok(Some(u64::try_from(global_pttl).unwrap_or(100)));
             }
-            let route_pttl: i64 = redis::cmd("PTTL").arg(route_key).query(conn)?;
             if route_pttl > 0 {
                 return Ok(Some(u64::try_from(route_pttl).unwrap_or(100)));
-            }
-            let count: u32 = redis::cmd("INCR").arg(&sec_key).query(conn)?;
-            if count == 1 {
-                let _: () = redis::cmd("EXPIRE").arg(&sec_key).arg(2u64).query(conn)?;
             }
             if count > self.global_rps {
                 return Ok(Some(100));
