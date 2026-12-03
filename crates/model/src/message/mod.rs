@@ -145,6 +145,9 @@ pub struct Message {
     pub call: Option<Box<MessageCall>>,
     /// Shared client theme.
     pub shared_client_theme: Option<Box<SharedClientTheme>>,
+    /// The user who triggered this message if not the `author`, e.g. the user
+    /// who added the bot for a bot join message.
+    pub actor: Option<Box<User>>,
 }
 
 impl Message {
