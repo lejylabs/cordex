@@ -6,7 +6,14 @@ All notable changes are listed here. The project follows
 
 ## Unreleased
 
-- Added `Message.actor` (pinned `discord-api-docs@0a2391b708a3`, #9).
+## 0.3.1 - 2026-12-03
+
+- **Discord API (`cordex-model`):**
+  - Added `Message.actor` (pinned `discord-api-docs@0a2391b708a3`, #9).
+- **Bug Fixes:**
+  - Fixed SOCKS5 IP targets, negative bounds validation, and Redis cache updates.
+- **Dependencies:**
+  - Updated `curve25519-dalek` to `5.1.0` and `pin-project-lite` to `0.2.19`.
 
 ## 0.3.0 - 2026-11-29
 
