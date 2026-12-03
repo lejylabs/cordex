@@ -6,6 +6,8 @@ All notable changes are listed here. The project follows
 
 ## Unreleased
 
+- Added `Message.actor` (pinned `discord-api-docs@0a2391b708a3`, #9).
+
 ## 0.3.0 - 2026-11-29
 
 - **Breaking Changes:**
