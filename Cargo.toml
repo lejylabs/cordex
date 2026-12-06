@@ -67,7 +67,7 @@ futures-sink = { version = "0.3.34", default-features = false }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
 
 # Optional metrics export (`metrics` feature on http, gateway and facade)
-metrics = { version = "0.24.6", default-features = false }
+metrics = { version = "0.25.1", default-features = false }
 
 # Optional derive macros (`cordex-macros`, opt-in `macros` feature)
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["proc-macro"] }
