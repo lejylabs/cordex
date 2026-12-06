@@ -67,6 +67,7 @@ On startup, `Bot` connects to the Discord Gateway, automatically syncs your slas
 
 ## Next Steps
 
+- **Production performance tip:** Add `mimalloc` as your `#[global_allocator]` in `src/main.rs` (already included in `cordex-template`) to avoid default allocator lock contention under Tokio work-stealing — see [Deployment & Performance](deployment.md).
 - Learn about handlers, shared state, hooks, and inline waiting in [Simple Layer (`Bot`)](simple-layer.md).
 - Dive into subcommands, autocomplete, and cooldowns in [Commands & Interactions](commands.md).
 - Enable opt-in caching in [Optional Cache](cache.md).

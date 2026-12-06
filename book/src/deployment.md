@@ -14,14 +14,27 @@ strip = "debuginfo"
 panic = "unwind"
 ```
 
-## Allocator
+## Allocator (Important for Multi-Threaded Tokio)
 
-`cordex` never sets a global allocator. In your binary crate, `mimalloc` is a good default for low latency and steady RSS:
+In multi-threaded Tokio services, work-stealing frequently allocates gateway/REST JSON objects on one worker thread and frees them on another. Default system allocators (`glibc` and especially `musl` `malloc`) suffer from severe lock contention under this cross-thread hand-off pattern, which can double JSON serialization/deserialization latency in production.
+
+Because a library crate should never impose a `#[global_allocator]`, `cordex` leaves the choice to your binary crate. For native bots, overriding the default allocator is one of the highest-impact two-line optimizations you can make (already pre-configured in `cordex-template`):
 
 ```rust,ignore
+// Cross-platform (Linux, macOS, Windows):
 #[global_allocator]
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 ```
+
+On Linux, `tikv-jemallocator` (`Jemalloc`) is an equally strong alternative:
+
+```rust,ignore
+#[cfg(not(target_env = "msvc"))]
+#[global_allocator]
+static GLOBAL: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+```
+
+*(Note: Do not set a native global allocator on `wasm32-unknown-unknown` / Cloudflare Workers targets.)*
 
 ## Hosting Models: VPS vs. Serverless
 

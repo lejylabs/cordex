@@ -218,8 +218,16 @@ Most bots only need `cordex`. The parts work on their own too:
 | `metrics` | no | Export HTTP and gateway counters through the `metrics` crate |
 | `zstd-stream` | no | Use `zstd-stream` gateway compression instead of pure-Rust `zlib-stream` (requires a C compiler) |
 
-TLS uses rustls with aws-lc-rs and the platform certificate verifier. The
-library sets no global allocator; applications may use `mimalloc`.
+TLS uses rustls with aws-lc-rs and the platform certificate verifier.
+
+## Recommended Global Allocator (Tokio)
+
+In multi-threaded Tokio bots, work-stealing frequently allocates JSON/gateway buffers on one worker thread and frees them on another, which causes heavy lock contention in the default system allocator (`glibc`/`musl` `malloc`). `cordex` intentionally does not set a `#[global_allocator]` as a library crate, so **set `mimalloc` (cross-platform) or `tikv-jemallocator` (Linux) in your bot binary** for significantly lower serialization/deserialization latency and steadier RSS (already pre-configured in [`cordex-template`][template]):
+
+```rust,ignore
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+```
 
 ## Smaller and faster binaries
 
