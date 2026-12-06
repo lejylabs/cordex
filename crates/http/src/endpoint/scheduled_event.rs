@@ -1,7 +1,6 @@
 //! Guild scheduled events.
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::id::Id;
 use cordex_model::id::marker::{ChannelMarker, GuildMarker, ScheduledEventMarker};
@@ -55,7 +54,7 @@ impl Client {
         &self,
         guild_id: Id<GuildMarker>,
         event_id: Id<ScheduledEventMarker>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -94,13 +93,13 @@ struct ScheduledEventBody {
 macro_rules! scheduled_event_setters {
     ($ty:ty) => {
         impl $ty {
-            /// Event name (1–100 characters).
+            /// Event name (1Ã¢â‚¬â€œ100 characters).
             pub fn name(mut self, name: impl Into<String>) -> Result<Self, HttpError> {
                 let name = name.into();
                 let n = name.chars().count();
                 if !(1..=100).contains(&n) {
                     return Err(HttpError::validation(
-                        format!("scheduled event name is {n} characters; must be 1–100")
+                        format!("scheduled event name is {n} characters; must be 1Ã¢â‚¬â€œ100")
                             .into_boxed_str(),
                     ));
                 }
@@ -108,7 +107,7 @@ macro_rules! scheduled_event_setters {
                 Ok(self)
             }
 
-            /// Description (1–1000 characters).
+            /// Description (1Ã¢â‚¬â€œ1000 characters).
             pub fn description(
                 mut self,
                 description: impl Into<String>,
@@ -117,7 +116,7 @@ macro_rules! scheduled_event_setters {
                 let n = description.chars().count();
                 if !(1..=1000).contains(&n) {
                     return Err(HttpError::validation(
-                        format!("scheduled event description is {n} characters; must be 1–1000")
+                        format!("scheduled event description is {n} characters; must be 1Ã¢â‚¬â€œ1000")
                             .into_boxed_str(),
                     ));
                 }
@@ -205,7 +204,7 @@ impl CreateScheduledEvent {
 
 impl IntoFuture for CreateScheduledEvent {
     type Output = Result<ScheduledEvent, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -247,7 +246,7 @@ impl UpdateScheduledEvent {
 
 impl IntoFuture for UpdateScheduledEvent {
     type Output = Result<ScheduledEvent, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

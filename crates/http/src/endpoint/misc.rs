@@ -195,7 +195,7 @@ impl SearchGuildMessages {
     }
 
     /// Only messages that have `image`, `video`, `file`, `link`, `embed`,
-    /// `poll`, … (repeat for several).
+    /// `poll`, â€¦ (repeat for several).
     pub fn has(self, kind: &str) -> Self {
         self.push("has", kind.to_string())
     }
@@ -221,7 +221,7 @@ impl SearchGuildMessages {
     }
 
     /// Any other documented filter (`slop`, `embed_type`, `link_hostname`,
-    /// …).
+    /// â€¦).
     pub fn param(self, key: &'static str, value: &impl ToString) -> Self {
         self.push(key, value.to_string())
     }
@@ -229,7 +229,7 @@ impl SearchGuildMessages {
 
 impl std::future::IntoFuture for SearchGuildMessages {
     type Output = Result<SearchResult, HttpError>;
-    type IntoFuture = std::pin::Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
@@ -291,7 +291,7 @@ impl Client {
         guild_id: Id<GuildMarker>,
         name: &str,
         description: Option<&str>,
-    ) -> impl Future<Output = Result<GuildTemplate, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<GuildTemplate, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let body = serde_json::json!({ "name": name, "description": description });
         async move {
@@ -383,7 +383,7 @@ impl Client {
     pub fn get_invite_target_users(
         &self,
         invite_code: &str,
-    ) -> impl Future<Output = Result<Vec<Id<UserMarker>>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<Id<UserMarker>>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let route = Route::raw(
             "/invites/{invite_code}/target-users",
@@ -401,7 +401,7 @@ impl Client {
         &self,
         invite_code: &str,
         user_ids: &[Id<UserMarker>],
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let route = Route::raw(
             "/invites/{invite_code}/target-users",
@@ -434,7 +434,7 @@ impl Client {
         &self,
         invite_code: &str,
         user_ids: &[Id<UserMarker>],
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         self.bulk_target_users(
             "/invites/{invite_code}/target-users/bulk-add",
             invite_code,
@@ -447,7 +447,7 @@ impl Client {
         &self,
         invite_code: &str,
         user_ids: &[Id<UserMarker>],
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         self.bulk_target_users(
             "/invites/{invite_code}/target-users/bulk-delete",
             invite_code,
@@ -460,7 +460,7 @@ impl Client {
         template: &'static str,
         invite_code: &str,
         user_ids: &[Id<UserMarker>],
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let route = Route::raw(template, invite_code.to_owned());
         let check = check_bulk(user_ids);

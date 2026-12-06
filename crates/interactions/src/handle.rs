@@ -10,7 +10,9 @@
 //! - Edits and follow-ups check the 15-minute token lifetime locally.
 
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_arch = "wasm32"))]
+use std::time::Instant;
 
 use cordex_http::{CONTENT_LIMIT, Client, EMBED_COUNT_LIMIT};
 use cordex_model::command::CommandOptionChoice;
@@ -23,7 +25,7 @@ use cordex_model::interaction::{
 };
 use cordex_model::message::Message;
 use cordex_model::token::InteractionToken;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, oneshot};
 
 use crate::command::Choice;
 use crate::error::InteractionError;
@@ -74,14 +76,20 @@ pub struct InteractionHandle {
     inner: Arc<Inner>,
 }
 
+struct HandleState {
+    phase: ResponseState,
+    http_sink: Option<oneshot::Sender<InteractionResponse>>,
+}
+
 struct Inner {
     client: Client,
     id: Id<InteractionMarker>,
     application_id: Id<ApplicationMarker>,
     token: InteractionToken,
     kind: InteractionType,
+    #[cfg(not(target_arch = "wasm32"))]
     received: Instant,
-    state: Mutex<ResponseState>,
+    state: Mutex<HandleState>,
 }
 
 impl std::fmt::Debug for InteractionHandle {
@@ -97,6 +105,41 @@ impl InteractionHandle {
     /// Handle for `interaction`; call right when it arrives (the 3-second
     /// window is measured from here).
     pub fn new(client: Client, interaction: &Interaction) -> Self {
+        Self::new_inner(client, interaction, ResponseState::Pending, None)
+    }
+
+    /// Handle for an HTTP interaction whose initial response was already sent
+    /// as a deferred HTTP `200 OK` JSON body (`type: 5` or `type: 6`).
+    ///
+    /// Starts in [`ResponseState::Deferred`], so [`Self::respond`],
+    /// [`Self::edit`], and [`Self::followup`] immediately call Discord's
+    /// webhook edit/followup REST endpoints (ideal for Cloudflare Workers
+    /// `ctx.wait_until(...)` and other serverless runtimes).
+    pub fn from_deferred(client: Client, interaction: &Interaction) -> Self {
+        Self::new_inner(client, interaction, ResponseState::Deferred, None)
+    }
+
+    /// Handle for an HTTP interaction whose **initial** response should be
+    /// delivered into `http_sink` (to be returned as the HTTP `200 OK` JSON
+    /// body) instead of calling `POST /interactions/{id}/{token}/callback`.
+    ///
+    /// Subsequent [`Self::edit`], [`Self::followup`], [`Self::delete_original`],
+    /// and [`Self::respond`] calls after a defer still use Discord's REST
+    /// webhook endpoints automatically.
+    pub fn with_http_sink(
+        client: Client,
+        interaction: &Interaction,
+        http_sink: oneshot::Sender<InteractionResponse>,
+    ) -> Self {
+        Self::new_inner(client, interaction, ResponseState::Pending, Some(http_sink))
+    }
+
+    fn new_inner(
+        client: Client,
+        interaction: &Interaction,
+        phase: ResponseState,
+        http_sink: Option<oneshot::Sender<InteractionResponse>>,
+    ) -> Self {
         Self {
             inner: Arc::new(Inner {
                 client,
@@ -104,40 +147,49 @@ impl InteractionHandle {
                 application_id: interaction.application_id,
                 token: interaction.token.clone(),
                 kind: interaction.kind,
+                #[cfg(not(target_arch = "wasm32"))]
                 received: Instant::now(),
-                state: Mutex::new(ResponseState::Pending),
+                state: Mutex::new(HandleState { phase, http_sink }),
             }),
         }
     }
 
     /// Current response state.
     pub async fn state(&self) -> ResponseState {
-        *self.inner.state.lock().await
+        self.inner.state.lock().await.phase
     }
 
-    /// Time since the handle was created.
+    /// Time since the handle was created (always `Duration::ZERO` on `wasm32`).
     pub fn elapsed(&self) -> Duration {
-        self.inner.received.elapsed()
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.inner.received.elapsed()
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            Duration::ZERO
+        }
     }
 
     /// Send a message. After a defer this edits the deferred response.
     pub async fn respond(&self, reply: impl Into<Reply>) -> Result<(), InteractionError> {
         let reply = reply.into();
         let mut state = self.inner.state.lock().await;
-        match *state {
+        match state.phase {
             ResponseState::Pending => {
                 check_reply(&reply)?;
-                self.callback(
+                self.callback_locked(
+                    &mut state,
                     InteractionCallbackType::ChannelMessageWithSource,
                     Some(reply.into_callback_data()),
                 )
                 .await?;
-                *state = ResponseState::Responded;
+                state.phase = ResponseState::Responded;
                 Ok(())
             }
             ResponseState::Deferred => {
                 self.edit_inner(reply).await?;
-                *state = ResponseState::Responded;
+                state.phase = ResponseState::Responded;
                 Ok(())
             }
             ResponseState::Responded => Err(InteractionError::AlreadyResponded),
@@ -176,11 +228,11 @@ impl InteractionHandle {
         ephemeral: bool,
     ) -> Result<(), InteractionError> {
         let mut state = self.inner.state.lock().await;
-        match *state {
+        match state.phase {
             ResponseState::Pending => {
                 let data = ephemeral.then(|| Reply::default().ephemeral().into_callback_data());
-                self.callback(kind, data).await?;
-                *state = ResponseState::Deferred;
+                self.callback_locked(&mut state, kind, data).await?;
+                state.phase = ResponseState::Deferred;
                 Ok(())
             }
             ResponseState::Deferred => Ok(()),
@@ -193,20 +245,21 @@ impl InteractionHandle {
     pub async fn update_message(&self, reply: impl Into<Reply>) -> Result<(), InteractionError> {
         let reply = reply.into();
         let mut state = self.inner.state.lock().await;
-        match *state {
+        match state.phase {
             ResponseState::Pending => {
                 check_reply(&reply)?;
-                self.callback(
+                self.callback_locked(
+                    &mut state,
                     InteractionCallbackType::UpdateMessage,
                     Some(reply.into_callback_data()),
                 )
                 .await?;
-                *state = ResponseState::Responded;
+                state.phase = ResponseState::Responded;
                 Ok(())
             }
             ResponseState::Deferred => {
                 self.edit_inner(reply).await?;
-                *state = ResponseState::Responded;
+                state.phase = ResponseState::Responded;
                 Ok(())
             }
             ResponseState::Responded => Err(InteractionError::AlreadyResponded),
@@ -269,29 +322,29 @@ impl InteractionHandle {
         data: Option<InteractionCallbackData>,
     ) -> Result<(), InteractionError> {
         let mut state = self.inner.state.lock().await;
-        if *state != ResponseState::Pending {
+        if state.phase != ResponseState::Pending {
             return Err(InteractionError::AlreadyResponded);
         }
-        self.callback(kind, data).await?;
-        *state = ResponseState::Responded;
+        self.callback_locked(&mut state, kind, data).await?;
+        state.phase = ResponseState::Responded;
         Ok(())
     }
 
     /// Edit the original response (after respond or defer).
     pub async fn edit(&self, reply: impl Into<Reply>) -> Result<Message, InteractionError> {
-        let state = *self.inner.state.lock().await;
-        if state == ResponseState::Pending {
+        let phase = self.inner.state.lock().await.phase;
+        if phase == ResponseState::Pending {
             return Err(InteractionError::NotResponded);
         }
         let message = self.edit_inner(reply.into()).await?;
         let mut state = self.inner.state.lock().await;
-        *state = ResponseState::Responded;
+        state.phase = ResponseState::Responded;
         Ok(message)
     }
 
     /// Delete the original response.
     pub async fn delete_original(&self) -> Result<(), InteractionError> {
-        if *self.inner.state.lock().await == ResponseState::Pending {
+        if self.inner.state.lock().await.phase == ResponseState::Pending {
             return Err(InteractionError::NotResponded);
         }
         self.check_token()?;
@@ -304,7 +357,7 @@ impl InteractionHandle {
 
     /// Send another message (after respond or defer).
     pub async fn followup(&self, reply: impl Into<Reply>) -> Result<Message, InteractionError> {
-        if *self.inner.state.lock().await == ResponseState::Pending {
+        if self.inner.state.lock().await.phase == ResponseState::Pending {
             return Err(InteractionError::NotResponded);
         }
         self.check_token()?;
@@ -323,6 +376,7 @@ impl InteractionHandle {
     /// Defer automatically if nothing was sent after `after` (use
     /// [`DEFAULT_AUTO_DEFER`]). [`Self::respond`] then edits the deferred
     /// response, so handlers do not need to care. Needs a Tokio runtime.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn auto_defer(&self, after: Duration, ephemeral: bool) {
         let handle = self.clone();
         tokio::spawn(async move {
@@ -340,8 +394,9 @@ impl InteractionHandle {
         });
     }
 
-    async fn callback(
+    async fn callback_locked(
         &self,
+        state: &mut HandleState,
         kind: InteractionCallbackType,
         data: Option<InteractionCallbackData>,
     ) -> Result<(), InteractionError> {
@@ -351,6 +406,12 @@ impl InteractionHandle {
             ));
         }
         let response = InteractionResponse::new(kind, data);
+        if let Some(tx) = state.http_sink.take() {
+            tx.send(response).map_err(|_| {
+                InteractionError::Expired("the HTTP interaction response window has already closed")
+            })?;
+            return Ok(());
+        }
         self.inner
             .client
             .create_interaction_response(self.inner.id, &self.inner.token, &response)
@@ -567,5 +628,64 @@ mod tests {
             .filter(|(_, path, _)| path.ends_with("/callback"))
             .count();
         assert_eq!(callbacks, 1, "must send exactly one initial callback");
+    }
+
+    #[tokio::test]
+    async fn from_deferred_edits_via_rest_without_callback() {
+        let log: Log = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let log2 = Arc::clone(&log);
+        let client = cordex_http::mock::client(move |req| {
+            let v = serde_json::from_slice(req.body()).unwrap_or(Value::Null);
+            log2.lock()
+                .push((req.method().to_string(), req.uri().path().to_owned(), v));
+            MockResponse::json(
+                r#"{"id":"9","channel_id":"8","author":{"id":"1","username":"bot","discriminator":"0"},"content":"done","timestamp":"2026-01-01T00:00:00Z","type":0}"#,
+            )
+        })
+        .unwrap();
+        let interaction: Interaction = serde_json::from_str(
+            r#"{"id":"10","application_id":"20","type":2,"token":"tok","version":1}"#,
+        )
+        .unwrap();
+        let h = InteractionHandle::from_deferred(client, &interaction);
+        assert_eq!(h.state().await, ResponseState::Deferred);
+        h.respond("done").await.unwrap();
+        assert_eq!(h.state().await, ResponseState::Responded);
+        let log = log.lock();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].0, "PATCH");
+        assert!(log[0].1.ends_with("/webhooks/20/tok/messages/@original"));
+    }
+
+    #[tokio::test]
+    async fn with_http_sink_delivers_initial_response_without_rest_callback() {
+        let log: Log = Arc::new(parking_lot::Mutex::new(Vec::new()));
+        let log2 = Arc::clone(&log);
+        let client = cordex_http::mock::client(move |req| {
+            let v = serde_json::from_slice(req.body()).unwrap_or(Value::Null);
+            log2.lock()
+                .push((req.method().to_string(), req.uri().path().to_owned(), v));
+            MockResponse::json(
+                r#"{"id":"9","channel_id":"8","author":{"id":"1","username":"bot","discriminator":"0"},"content":"edited","timestamp":"2026-01-01T00:00:00Z","type":0}"#,
+            )
+        })
+        .unwrap();
+        let interaction: Interaction = serde_json::from_str(
+            r#"{"id":"10","application_id":"20","type":2,"token":"tok","version":1}"#,
+        )
+        .unwrap();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let h = InteractionHandle::with_http_sink(client, &interaction, tx);
+        h.defer().await.unwrap();
+        let initial = rx.await.unwrap();
+        assert_eq!(serde_json::to_value(&initial).unwrap(), json!({"type": 5}));
+        // Initial defer went to HTTP sink, not REST.
+        assert!(log.lock().is_empty());
+        // Follow-up edit still uses REST webhook endpoint.
+        h.respond("edited").await.unwrap();
+        let log = log.lock();
+        assert_eq!(log.len(), 1);
+        assert_eq!(log[0].0, "PATCH");
+        assert!(log[0].1.ends_with("/webhooks/20/tok/messages/@original"));
     }
 }

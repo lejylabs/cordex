@@ -13,7 +13,7 @@ Read the full [cordex Guide][guide] (quickstart, commands, caching, migration fr
 
 ```toml
 [dependencies]
-cordex = "0.3.0"
+cordex = "0.3.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -154,9 +154,12 @@ One small file per task in [`crates/facade/examples`][examples]:
 - **REST**: all 235 endpoints typed, per-route and global rate limiter,
   invalid request guard against Cloudflare bans, retries, multipart uploads,
   local validation before sending, raw requests for anything new.
-- **Interactions**: command builders with local validation, typed option
-  access, `InteractionHandle` with auto-defer and double-answer protection,
-  modals, HTTP interaction endpoint with Ed25519 verification.
+- **Interactions & Serverless**: command builders with local validation, typed
+  option access, `InteractionHandle` (auto-defer, double-answer protection,
+  `from_deferred` & `with_http_sink` for HTTP responses), modals, Ed25519
+  verification (`verify_and_parse`), standalone hyper endpoint, Axum
+  integration (`cordex-axum`), and `wasm32-unknown-unknown` support for
+  Cloudflare Workers & edge runtimes.
 - **Models**: every Discord object and event typed; unknown fields, enum
   values and events are kept instead of failing.
 - **Cache** (optional, off by default): every resource and every part is its
@@ -189,7 +192,7 @@ Most bots only need `cordex`. The parts work on their own too:
 | [`cordex-migrate`][migrate] | Zero-dependency CLI to analyze and mechanically migrate Serenity/Poise & Twilight bots to `cordex` |
 | [`cordex-test`][test] | Offline testing harness (`TestBot`, mock HTTP recorder, deterministic time, `.jsonl` gateway replay) |
 | [`cordex-macros`][macros] | Optional derive macros (`#[derive(CommandArgs)]`, `#[derive(CommandChoice)]`) |
-| [`cordex-axum`][axum] | Axum integration (`VerifiedInteraction` Ed25519 extractor, `interactions_router`, `/healthz` & `/readyz`) |
+| [`cordex-axum`][axum] | Axum integration (`VerifiedInteraction` Ed25519 + replay-protected extractor, `interactions_router`, `bot_interactions_router`, `/healthz` & `/readyz`) |
 
 ## Features
 
@@ -203,7 +206,7 @@ Most bots only need `cordex`. The parts work on their own too:
 | `cache` | no | In-memory cache (`cordex-cache`) and `cordex::backfill` |
 | `voice` | no | Pure-Rust voice signaling (`cordex-voice`, `Bot::voice()`, `ctx.voice()`) |
 | `lavalink` | no | Pure-Rust Lavalink v4 client (`cordex-lavalink`, enables `voice`) |
-| `interactions-verify` | no | `verify_signature()` for HTTP interactions in any web framework |
+| `interactions-verify` | no | `verify_signature()` & `verify_and_parse()` for HTTP/serverless interactions (`wasm32`-ready) |
 | `interactions-server` | no | Standalone hyper endpoint for HTTP interactions |
 | `oauth2` | no | Discord `OAuth2` client in `cordex::http::oauth2` (PKCE, token exchange/refresh/revoke, Bearer endpoints) |
 | `macros` | no | Optional derive macros (`#[derive(CommandArgs)]`, `#[derive(CommandChoice)]`) |

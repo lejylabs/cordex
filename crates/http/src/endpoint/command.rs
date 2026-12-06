@@ -115,12 +115,12 @@ impl CommandPayload {
     fn validate(&self) -> Result<(), Box<str>> {
         let n = self.name.chars().count();
         if !(1..=32).contains(&n) {
-            return Err(format!("command name is {n} characters; must be 1–32").into());
+            return Err(format!("command name is {n} characters; must be 1â€“32").into());
         }
         if self.kind == Some(CommandType::ChatInput) {
             let d = self.description.chars().count();
             if !(1..=100).contains(&d) {
-                return Err(format!("command description is {d} characters; must be 1–100").into());
+                return Err(format!("command description is {d} characters; must be 1â€“100").into());
             }
         }
         Ok(())
@@ -133,7 +133,7 @@ impl Client {
         &self,
         application_id: Id<ApplicationMarker>,
         commands: impl IntoIterator<Item = impl CommandBody>,
-    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let route = Route::raw("/applications/{application_id}/commands", application_id);
         let commands: Vec<_> = commands.into_iter().collect();
@@ -146,7 +146,7 @@ impl Client {
         application_id: Id<ApplicationMarker>,
         guild_id: Id<GuildMarker>,
         commands: impl IntoIterator<Item = impl CommandBody>,
-    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let route = Route::raw(
             "/applications/{application_id}/guilds/{guild_id}/commands",
@@ -160,7 +160,7 @@ impl Client {
     pub fn get_global_commands(
         &self,
         application_id: Id<ApplicationMarker>,
-    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -178,7 +178,7 @@ impl Client {
         &self,
         application_id: Id<ApplicationMarker>,
         guild_id: Id<GuildMarker>,
-    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -217,7 +217,7 @@ impl Client {
         &self,
         application_id: Id<ApplicationMarker>,
         command: impl CommandBody,
-    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static {
         let request = self.post(Route::raw(
             "/applications/{application_id}/commands",
             application_id,
@@ -231,7 +231,7 @@ impl Client {
         application_id: Id<ApplicationMarker>,
         guild_id: Id<GuildMarker>,
         command: impl CommandBody,
-    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static {
         let request = self.post(Route::raw(
             "/applications/{application_id}/guilds/{guild_id}/commands",
             (application_id, guild_id),
@@ -246,7 +246,7 @@ impl Client {
         application_id: Id<ApplicationMarker>,
         command_id: Id<CommandMarker>,
         command: impl CommandBody,
-    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static {
         let request = self.patch(Route::raw(
             "/applications/{application_id}/commands/{command_id}",
             (application_id, command_id),
@@ -261,7 +261,7 @@ impl Client {
         guild_id: Id<GuildMarker>,
         command_id: Id<CommandMarker>,
         command: impl CommandBody,
-    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static {
         let request = self.patch(Route::raw(
             "/applications/{application_id}/guilds/{guild_id}/commands/{command_id}",
             (application_id, guild_id, command_id),
@@ -274,7 +274,7 @@ impl Client {
         &self,
         application_id: Id<ApplicationMarker>,
         command_id: Id<CommandMarker>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         self.delete(Route::raw(
             "/applications/{application_id}/commands/{command_id}",
             (application_id, command_id),
@@ -288,7 +288,7 @@ impl Client {
         application_id: Id<ApplicationMarker>,
         guild_id: Id<GuildMarker>,
         command_id: Id<CommandMarker>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         self.delete(Route::raw(
             "/applications/{application_id}/guilds/{guild_id}/commands/{command_id}",
             (application_id, guild_id, command_id),
@@ -344,7 +344,7 @@ impl Client {
         permissions: Vec<cordex_model::command::CommandPermission>,
     ) -> impl std::future::Future<
         Output = Result<cordex_model::command::GuildCommandPermissions, crate::error::HttpError>,
-    > + Send
+    > + crate::MaybeSend
     + 'static {
         let client = self.clone();
         async move {
@@ -377,7 +377,7 @@ impl Client {
             Vec<cordex_model::command::GuildCommandPermissions>,
             crate::error::HttpError,
         >,
-    > + Send
+    > + crate::MaybeSend
     + 'static {
         let client = self.clone();
         async move {

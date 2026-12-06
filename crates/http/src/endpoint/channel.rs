@@ -1,7 +1,6 @@
 //! Channel endpoints.
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::channel::{
     AutoArchiveDuration, Channel, ChannelFlags, ChannelType, DefaultReaction, ForumLayoutType,
@@ -21,7 +20,7 @@ impl Client {
     pub fn get_channel(
         &self,
         channel_id: Id<ChannelMarker>,
-    ) -> impl Future<Output = Result<Channel, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Channel, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -125,7 +124,7 @@ impl DeleteChannel {
 
 impl IntoFuture for DeleteChannel {
     type Output = Result<Channel, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -147,7 +146,7 @@ pub struct ForumTagInput {
 }
 
 impl ForumTagInput {
-    /// Create a new tag with the given name (0–20 characters).
+    /// Create a new tag with the given name (0Ã¢â‚¬â€œ20 characters).
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
@@ -272,7 +271,7 @@ pub struct UpdateChannel {
 }
 
 impl UpdateChannel {
-    /// Channel or thread name (1–100 characters).
+    /// Channel or thread name (1Ã¢â‚¬â€œ100 characters).
     pub fn name(mut self, name: impl Into<String>) -> Result<Self, HttpError> {
         let name = name.into();
         channel_name_len(&name)?;
@@ -280,7 +279,7 @@ impl UpdateChannel {
         Ok(self)
     }
 
-    /// Channel type conversion (text ↔ announcement only).
+    /// Channel type conversion (text Ã¢â€ â€ announcement only).
     #[must_use]
     pub fn kind(mut self, kind: ChannelType) -> Self {
         self.body.kind = Some(kind);
@@ -401,7 +400,7 @@ impl UpdateChannel {
         self
     }
 
-    /// Initial slowmode in seconds for new threads in a text/forum/media channel (0–21600).
+    /// Initial slowmode in seconds for new threads in a text/forum/media channel (0Ã¢â‚¬â€œ21600).
     #[must_use]
     pub fn default_thread_rate_limit_per_user(mut self, seconds: u32) -> Self {
         self.body.default_thread_rate_limit_per_user = Some(seconds);
@@ -469,7 +468,7 @@ impl UpdateChannel {
 
 impl IntoFuture for UpdateChannel {
     type Output = Result<Channel, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -550,7 +549,7 @@ impl EditChannelPermission {
 
 impl IntoFuture for EditChannelPermission {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -587,7 +586,7 @@ impl DeleteChannelPermission {
 
 impl IntoFuture for DeleteChannelPermission {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -742,7 +741,7 @@ impl CreateGuildChannel {
         self
     }
 
-    /// Initial slowmode in seconds for new threads in this channel (0–21600).
+    /// Initial slowmode in seconds for new threads in this channel (0Ã¢â‚¬â€œ21600).
     #[must_use]
     pub fn default_thread_rate_limit_per_user(mut self, seconds: u32) -> Self {
         self.body.default_thread_rate_limit_per_user = Some(seconds);
@@ -790,7 +789,7 @@ impl CreateGuildChannel {
 
 impl IntoFuture for CreateGuildChannel {
     type Output = Result<Channel, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -803,7 +802,7 @@ fn channel_name_len(name: &str) -> Result<(), HttpError> {
         Ok(())
     } else {
         Err(HttpError::validation(
-            format!("channel name is {n} characters; must be 1–100").into_boxed_str(),
+            format!("channel name is {n} characters; must be 1Ã¢â‚¬â€œ100").into_boxed_str(),
         ))
     }
 }
@@ -838,7 +837,7 @@ impl crate::client::Client {
         user_id: cordex_model::id::Id<cordex_model::id::marker::UserMarker>,
         access_token: impl Into<String>,
         nick: Option<&str>,
-    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + Send + 'static
+    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + crate::MaybeSend + 'static
     {
         let client = self.clone();
         let body = serde_json::json!({ "access_token": access_token.into(), "nick": nick });
@@ -860,7 +859,7 @@ impl crate::client::Client {
         &self,
         channel_id: cordex_model::id::Id<cordex_model::id::marker::ChannelMarker>,
         status: Option<String>,
-    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + Send + 'static
+    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + crate::MaybeSend + 'static
     {
         let client = self.clone();
         async move {
@@ -888,7 +887,7 @@ impl crate::client::Client {
         target: cordex_model::id::Id<cordex_model::id::marker::ChannelMarker>,
     ) -> impl std::future::Future<
         Output = Result<cordex_model::channel::FollowedChannel, crate::error::HttpError>,
-    > + Send
+    > + crate::MaybeSend
     + 'static {
         let client = self.clone();
         async move {
@@ -946,7 +945,7 @@ mod tests {
             default_thread_rate_limit_per_user: Some(15),
             default_auto_archive_duration: Some(AutoArchiveDuration::ThreeDays),
             available_tags: Some(vec![
-                ForumTagInput::new("bug").moderated(true).emoji_name("🐛"),
+                ForumTagInput::new("bug").moderated(true).emoji_name("Ã°Å¸Ââ€º"),
                 ForumTagInput::new("help").id(tag_id),
             ]),
             rtc_region: Some(None),
@@ -978,7 +977,7 @@ mod tests {
         let create = CreateChannelBody {
             name: "support".into(),
             kind: Some(ChannelType::GuildForum),
-            default_reaction_emoji: Some(DefaultReaction::unicode("👍")),
+            default_reaction_emoji: Some(DefaultReaction::unicode("Ã°Å¸â€˜Â")),
             default_sort_order: Some(SortOrderType::LatestActivity),
             default_forum_layout: Some(ForumLayoutType::ListView),
             default_thread_rate_limit_per_user: Some(5),
@@ -990,7 +989,7 @@ mod tests {
         let create_json = serde_json::to_value(&create).unwrap();
         assert_eq!(create_json["type"], serde_json::json!(15));
         assert_eq!(create_json["flags"], serde_json::json!(16));
-        assert_eq!(create_json["default_reaction_emoji"]["emoji_name"], "👍");
+        assert_eq!(create_json["default_reaction_emoji"]["emoji_name"], "Ã°Å¸â€˜Â");
         assert_eq!(create_json["available_tags"][0]["name"], "question");
     }
 }

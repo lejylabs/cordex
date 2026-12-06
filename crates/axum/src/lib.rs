@@ -3,6 +3,7 @@
 
 use std::future::Future;
 use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::Router;
 use axum::body::Bytes;
@@ -11,11 +12,14 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Json, Response};
 use axum::routing::{get, post};
 use cordex::bot::{HealthSnapshot, OfflineBot};
-use cordex::gateway::ShardId;
-use cordex_interactions::{PublicKey, verify_signature};
-use cordex_model::gateway::Event;
+use cordex_interactions::{
+    DEFAULT_MAX_TIMESTAMP_AGE_SECS, PublicKey, is_timestamp_fresh, verify_signature,
+};
 use cordex_model::interaction::{Interaction, InteractionType};
 use serde_json::{Value, json};
+
+/// Default HTTP interaction handler timeout (Discord requires a response within 3 s).
+pub const DEFAULT_INTERACTION_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Application state that provides a Discord Ed25519 [`PublicKey`] for
 /// [`VerifiedInteraction`].
@@ -65,6 +69,12 @@ where
         if verify_signature(state.public_key(), &sig, &ts, &body).is_err() {
             return Err(StatusCode::UNAUTHORIZED);
         }
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs());
+        if !is_timestamp_fresh(&ts, now, DEFAULT_MAX_TIMESTAMP_AGE_SECS) {
+            return Err(StatusCode::UNAUTHORIZED);
+        }
 
         let interaction: Interaction =
             serde_json::from_slice(&body).map_err(|_| StatusCode::BAD_REQUEST)?;
@@ -105,19 +115,23 @@ where
 /// (`POST /`) directly into a [`cordex::bot::OfflineBot`] (built via
 /// [`cordex::bot::Bot::into_offline`]).
 ///
-/// Automatically verifies Ed25519 signatures, responds to `PING` (`type = 1`)
-/// with `PONG` (`{"type": 1}`), and dispatches all other interactions
-/// (slash/context commands, components, modals, autocomplete) through the bot's
-/// registered handlers, middleware, and cooldowns.
+/// Automatically verifies Ed25519 signatures and timestamp freshness, responds
+/// to `PING` (`type = 1`) with `PONG` (`{"type": 1}`), and dispatches all other
+/// interactions (slash/context commands, components, modals, autocomplete)
+/// through the bot's registered handlers, middleware, and cooldowns, returning
+/// the initial [`InteractionResponse`](cordex_model::interaction::InteractionResponse)
+/// as a `200 OK` JSON response (or `503 Service Unavailable` on timeout).
 pub fn bot_interactions_router(public_key: PublicKey, bot: Arc<OfflineBot>) -> Router {
     interactions_router(public_key, move |interaction| {
         let bot = Arc::clone(&bot);
         async move {
-            bot.dispatch(
-                ShardId::one(),
-                Event::InteractionCreate(Box::new(interaction)),
-            );
-            StatusCode::ACCEPTED.into_response()
+            match bot
+                .handle_http_interaction(interaction, DEFAULT_INTERACTION_TIMEOUT)
+                .await
+            {
+                Some(resp) => (StatusCode::OK, Json(resp)).into_response(),
+                None => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+            }
         }
     })
 }
@@ -224,5 +238,88 @@ mod tests {
         };
         let Ok(resp) = app.call(req).await;
         assert_eq!(resp.status(), StatusCode::OK);
+
+        // Stale timestamp -> 401
+        let stale_ts = "1000000000";
+        let mut stale_msg = Vec::from(stale_ts.as_bytes());
+        stale_msg.extend_from_slice(body);
+        let stale_sig = to_hex(&signing.sign(&stale_msg).to_bytes());
+        let Ok(req) = HttpRequest::builder()
+            .method("POST")
+            .uri("/")
+            .header("x-signature-timestamp", stale_ts)
+            .header("x-signature-ed25519", stale_sig)
+            .body(Body::from(&body[..]))
+        else {
+            panic!("request");
+        };
+        let Ok(resp) = app.call(req).await;
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn bot_interactions_router_returns_200_json_interaction_response() {
+        let signing = SigningKey::from_bytes(&[9u8; 32]);
+        let hex_key = to_hex(&signing.verifying_key().to_bytes());
+        let Ok(pk) = PublicKey::from_hex(&hex_key) else {
+            panic!("valid public key");
+        };
+
+        let http = cordex::http::mock::client(|req| {
+            if req.uri().path().ends_with("/gateway/bot") {
+                cordex::http::mock::MockResponse::json(
+                    r#"{"url":"wss://gateway.discord.gg","shards":1,"session_start_limit":{"total":1000,"remaining":1000,"reset_after":14400000,"max_concurrency":1}}"#,
+                )
+            } else {
+                cordex::http::mock::MockResponse::no_content()
+            }
+        })
+        .expect("mock client");
+        let manager = cordex::gateway::ShardManager::builder(
+            "mock.token",
+            cordex_model::gateway::Intents::empty(),
+        )
+        .http(http.clone())
+        .shards(0..1, 1)
+        .build()
+        .await
+        .expect("shard manager");
+        let bot = cordex::bot::Bot::new("mock.token")
+            .command(
+                cordex_interactions::Command::slash("ping", "Ping"),
+                |ctx| async move {
+                    ctx.reply("pong!").await?;
+                    Ok(())
+                },
+            )
+            .into_offline(http, manager);
+
+        let mut app = bot_interactions_router(pk, Arc::new(bot));
+
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_secs())
+            .to_string();
+        let body = br#"{"id":"42","application_id":"2","type":2,"token":"t","version":1,"data":{"id":"3","name":"ping","type":1}}"#;
+        let mut msg = Vec::from(ts.as_bytes());
+        msg.extend_from_slice(body);
+        let sig_hex = to_hex(&signing.sign(&msg).to_bytes());
+
+        let Ok(req) = HttpRequest::builder()
+            .method("POST")
+            .uri("/")
+            .header("x-signature-timestamp", &ts)
+            .header("x-signature-ed25519", sig_hex)
+            .body(Body::from(&body[..]))
+        else {
+            panic!("request");
+        };
+        let Ok(resp) = app.call(req).await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 64 * 1024)
+            .await
+            .expect("read body");
+        let parsed: Value = serde_json::from_slice(&bytes).expect("valid JSON");
+        assert_eq!(parsed, json!({"type": 4, "data": {"content": "pong!"}}));
     }
 }

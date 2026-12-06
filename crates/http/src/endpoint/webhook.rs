@@ -1,7 +1,6 @@
 //! Webhook execute, CRUD and webhook messages.
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::id::Id;
 use cordex_model::id::marker::{ChannelMarker, MessageMarker, WebhookMarker};
@@ -93,7 +92,7 @@ impl Client {
     pub fn get_channel_webhooks(
         &self,
         channel_id: Id<ChannelMarker>,
-    ) -> impl Future<Output = Result<Vec<Webhook>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<Webhook>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -107,7 +106,7 @@ impl Client {
     pub fn get_webhook(
         &self,
         webhook_id: Id<WebhookMarker>,
-    ) -> impl Future<Output = Result<Webhook, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Webhook, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -122,7 +121,7 @@ impl Client {
         &self,
         webhook_id: Id<WebhookMarker>,
         token: &WebhookToken,
-    ) -> impl Future<Output = Result<Webhook, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Webhook, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let token = token.expose().to_owned();
         async move {
@@ -166,7 +165,7 @@ impl Client {
         webhook_id: Id<WebhookMarker>,
         token: &WebhookToken,
         message_id: Id<MessageMarker>,
-    ) -> impl Future<Output = Result<Message, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Message, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let token = token.expose().to_owned();
         async move {
@@ -203,7 +202,7 @@ impl Client {
         webhook_id: Id<WebhookMarker>,
         token: &WebhookToken,
         message_id: Id<MessageMarker>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let token = token.expose().to_owned();
         async move {
@@ -327,7 +326,7 @@ impl ExecuteWebhook {
 
 impl IntoFuture for ExecuteWebhook {
     type Output = Result<Option<Message>, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -359,7 +358,7 @@ impl CreateWebhook {
         let n = self.name.chars().count();
         if !(1..=80).contains(&n) {
             return Err(HttpError::validation(
-                format!("webhook name is {n} characters; must be 1–80").into_boxed_str(),
+                format!("webhook name is {n} characters; must be 1Ã¢â‚¬â€œ80").into_boxed_str(),
             ));
         }
         self.client
@@ -376,7 +375,7 @@ impl CreateWebhook {
 
 impl IntoFuture for CreateWebhook {
     type Output = Result<Webhook, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -417,7 +416,7 @@ impl DeleteWebhook {
 
 impl IntoFuture for DeleteWebhook {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -498,7 +497,7 @@ impl UpdateWebhookMessage {
 
 impl IntoFuture for UpdateWebhookMessage {
     type Output = Result<Message, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -598,7 +597,7 @@ impl UpdateWebhook {
 
 impl std::future::IntoFuture for UpdateWebhook {
     type Output = Result<Webhook, HttpError>;
-    type IntoFuture = std::pin::Pin<Box<dyn std::future::Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
@@ -659,7 +658,7 @@ impl Client {
         webhook_id: Id<WebhookMarker>,
         token: &cordex_model::token::WebhookToken,
         body: serde_json::Value,
-    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + Send + 'static
+    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + crate::MaybeSend + 'static
     {
         self.execute_compat(
             webhook_id,
@@ -676,7 +675,7 @@ impl Client {
         webhook_id: Id<WebhookMarker>,
         token: &cordex_model::token::WebhookToken,
         body: serde_json::Value,
-    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + Send + 'static
+    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + crate::MaybeSend + 'static
     {
         self.execute_compat(
             webhook_id,
@@ -692,7 +691,7 @@ impl Client {
         token: &cordex_model::token::WebhookToken,
         template: &'static str,
         body: serde_json::Value,
-    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + Send + 'static
+    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + crate::MaybeSend + 'static
     {
         let client = self.clone();
         let route = Route::raw(template, (webhook_id, token.expose().to_owned()));

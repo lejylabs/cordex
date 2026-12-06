@@ -1488,6 +1488,33 @@ impl OfflineBot {
         dispatch(&self.shared, shard_id, event);
     }
 
+    /// Execute one verified HTTP interaction through the bot's registered
+    /// command, component, modal, and autocomplete handlers and return the
+    /// initial [`cordex_model::interaction::InteractionResponse`] to send back
+    /// as Discord's HTTP `200 OK` JSON body.
+    ///
+    /// If the handler defers (or `auto_defer` fires), this returns the
+    /// deferred response immediately while the handler finishes in the
+    /// background and edits/follows up via REST. Returns `None` if no handler
+    /// answered before `timeout`.
+    pub async fn handle_http_interaction(
+        &self,
+        interaction: Interaction,
+        timeout: Duration,
+    ) -> Option<cordex_model::interaction::InteractionResponse> {
+        if interaction.kind == InteractionType::Ping {
+            return Some(cordex_model::interaction::InteractionResponse::pong());
+        }
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let handle =
+            InteractionHandle::with_http_sink(self.shared.http.clone(), &interaction, tx);
+        route_interaction_with_handle(self.context(), Box::new(interaction), handle);
+        tokio::time::timeout(timeout, rx)
+            .await
+            .ok()
+            .and_then(std::result::Result::ok)
+    }
+
     /// Build a [`Context`] bound to shard 0.
     pub fn context(&self) -> Context {
         Context {
@@ -2231,8 +2258,16 @@ fn prepare_command_future(
     })
 }
 
-fn route_interaction(ctx: Context, mut interaction: Box<Interaction>) {
+fn route_interaction(ctx: Context, interaction: Box<Interaction>) {
     let handle = InteractionHandle::new(ctx.shared.http.clone(), &interaction);
+    route_interaction_with_handle(ctx, interaction, handle);
+}
+
+fn route_interaction_with_handle(
+    ctx: Context,
+    mut interaction: Box<Interaction>,
+    handle: InteractionHandle,
+) {
     let handlers = &ctx.shared.handlers;
     let auto_defer = ctx.shared.auto_defer;
     let error_message = ctx.shared.error_message.clone();

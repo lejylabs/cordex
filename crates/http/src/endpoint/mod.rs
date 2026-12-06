@@ -13,7 +13,7 @@ macro_rules! simple {
         pub fn $name(
             &self,
             $($arg: $ty),*
-        ) -> impl ::std::future::Future<Output = Result<$out, $crate::error::HttpError>> + Send + 'static {
+        ) -> impl ::std::future::Future<Output = Result<$out, $crate::error::HttpError>> + $crate::MaybeSend + 'static {
             let client = self.clone();
             async move {
                 client
@@ -58,7 +58,7 @@ macro_rules! query_request {
 
         impl ::std::future::IntoFuture for $name {
             type Output = Result<$out, $crate::error::HttpError>;
-            type IntoFuture = ::std::pin::Pin<Box<dyn ::std::future::Future<Output = Self::Output> + Send>>;
+            type IntoFuture = $crate::BoxFuture<Self::Output>;
 
             fn into_future(self) -> Self::IntoFuture {
                 Box::pin(async move {
@@ -136,7 +136,7 @@ macro_rules! json_request {
 
         impl ::std::future::IntoFuture for $name {
             type Output = Result<$out, $crate::error::HttpError>;
-            type IntoFuture = ::std::pin::Pin<Box<dyn ::std::future::Future<Output = Self::Output> + Send>>;
+            type IntoFuture = $crate::BoxFuture<Self::Output>;
 
             fn into_future(self) -> Self::IntoFuture {
                 Box::pin(async move {

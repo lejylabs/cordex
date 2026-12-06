@@ -21,7 +21,6 @@ cordex-http = { workspace = true, default-features = false }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-tokio.workspace = true
 tracing.workspace = true
 # Optional derive macros (`macros` feature).
 cordex-macros = { workspace = true, optional = true }
@@ -32,6 +31,12 @@ http = { workspace = true, optional = true }
 http-body-util = { workspace = true, optional = true }
 hyper = { workspace = true, optional = true }
 hyper-util = { workspace = true, optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tokio.workspace = true
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+tokio = { version = "1.54.1", default-features = false, features = ["sync"] }
 
 [features]
 default = []

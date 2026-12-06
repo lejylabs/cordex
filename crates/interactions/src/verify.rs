@@ -17,6 +17,7 @@
 //! assert!(ok.is_err());
 //! ```
 
+use cordex_model::interaction::{Interaction, InteractionResponse, InteractionType};
 use ed25519_dalek::{Signature, VerifyingKey};
 
 use crate::error::InteractionError;
@@ -25,6 +26,9 @@ use crate::error::InteractionError;
 pub const SIGNATURE_HEADER: &str = "x-signature-ed25519";
 /// Header with the signed timestamp.
 pub const TIMESTAMP_HEADER: &str = "x-signature-timestamp";
+/// Default maximum age of `X-Signature-Timestamp` in seconds (5 minutes) for
+/// replay protection.
+pub const DEFAULT_MAX_TIMESTAMP_AGE_SECS: u64 = 300;
 
 /// The application's public key (developer portal → General Information).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,6 +66,65 @@ pub fn verify_signature(
     key.0
         .verify_strict(&message, &signature)
         .map_err(|_| InteractionError::BadSignature)
+}
+
+/// Result of [`verify_and_parse`]: either a Discord `PING` (with the ready-to-serialize
+/// `PONG` response) or a verified [`Interaction`] ready to dispatch.
+#[derive(Debug)]
+pub enum VerifiedPayload {
+    /// Discord's endpoint verification `PING` (`type = 1`). Return the
+    /// contained [`InteractionResponse`] as `200 OK` JSON (`{"type":1}`).
+    Ping(Box<InteractionResponse>),
+    /// A verified application command, component, modal, or autocomplete interaction.
+    Interaction(Box<Interaction>),
+}
+
+/// Check that `timestamp` (Unix seconds) is within `max_age_secs` of `now_unix_secs`.
+///
+/// Works on `wasm32` because the caller passes the host clock (`Date.now() / 1000`
+/// in Cloudflare Workers / JS, or `SystemTime::now()` on native targets).
+pub fn is_timestamp_fresh(timestamp: &str, now_unix_secs: u64, max_age_secs: u64) -> bool {
+    let Ok(secs) = timestamp.trim().parse::<u64>() else {
+        return false;
+    };
+    now_unix_secs.abs_diff(secs) <= max_age_secs
+}
+
+/// Verify an incoming Discord HTTP interaction request and parse its JSON body.
+///
+/// Designed for serverless and custom HTTP runtimes (Cloudflare Workers,
+/// Deno Deploy, Fastly Compute, AWS Lambda, Axum, Actix):
+///
+/// 1. Verifies the Ed25519 signature over `timestamp + body` **before** parsing JSON.
+/// 2. When `now_unix_secs` is `Some(now)`, rejects timestamps older (or further
+///    in the future) than `max_age_secs.unwrap_or(DEFAULT_MAX_TIMESTAMP_AGE_SECS)`
+///    with [`InteractionError::BadSignature`].
+/// 3. Deserializes [`Interaction`] and splits out `PING` (`type = 1`) into
+///    [`VerifiedPayload::Ping`] with a ready [`InteractionResponse::pong()`].
+pub fn verify_and_parse(
+    key: &PublicKey,
+    signature_hex: &str,
+    timestamp: &str,
+    body: &[u8],
+    now_unix_secs: Option<u64>,
+    max_age_secs: Option<u64>,
+) -> Result<VerifiedPayload, InteractionError> {
+    verify_signature(key, signature_hex, timestamp, body)?;
+    if let Some(now) = now_unix_secs {
+        let max_age = max_age_secs.unwrap_or(DEFAULT_MAX_TIMESTAMP_AGE_SECS);
+        if !is_timestamp_fresh(timestamp, now, max_age) {
+            return Err(InteractionError::BadSignature);
+        }
+    }
+    let text = std::str::from_utf8(body)
+        .map_err(|e| InteractionError::InvalidResponse(format!("invalid UTF-8 body: {e}").into()))?;
+    let interaction: Interaction = serde_json::from_str(text)
+        .map_err(|e| InteractionError::InvalidResponse(format!("invalid interaction JSON: {e}").into()))?;
+    if interaction.kind == InteractionType::Ping {
+        Ok(VerifiedPayload::Ping(Box::new(InteractionResponse::pong())))
+    } else {
+        Ok(VerifiedPayload::Interaction(Box::new(interaction)))
+    }
 }
 
 fn invalid_key(why: &str) -> InteractionError {
@@ -135,5 +198,31 @@ pub(crate) mod tests {
         assert!(PublicKey::from_hex("abc").is_err());
         assert!(PublicKey::from_hex(&"g".repeat(64)).is_err());
         assert_eq!(public_key(), public_key());
+    }
+
+    #[test]
+    fn verify_and_parse_handles_ping_command_and_replay() {
+        let key = public_key();
+        let ping = br#"{"id":"1","application_id":"2","type":1,"token":"t","version":1}"#;
+        let cmd = br#"{"id":"42","application_id":"2","type":2,"token":"t","version":1,"data":{"id":"3","name":"ping","type":1}}"#;
+        let ts = "1700000000";
+
+        let ping_sig = sign(ts, ping);
+        let parsed = verify_and_parse(&key, &ping_sig, ts, ping, Some(1_700_000_010), None).unwrap();
+        assert!(matches!(parsed, VerifiedPayload::Ping(_)));
+
+        // Stale timestamp (> 5 min) rejected.
+        assert!(matches!(
+            verify_and_parse(&key, &ping_sig, ts, ping, Some(1_700_000_500), None),
+            Err(InteractionError::BadSignature)
+        ));
+
+        // Valid command returns Interaction.
+        let cmd_sig = sign(ts, cmd);
+        let parsed = verify_and_parse(&key, &cmd_sig, ts, cmd, Some(1_700_000_005), None).unwrap();
+        match parsed {
+            VerifiedPayload::Interaction(i) => assert_eq!(i.id.get(), 42),
+            VerifiedPayload::Ping(_) => panic!("expected command interaction"),
+        }
     }
 }

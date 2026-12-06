@@ -1,7 +1,6 @@
 //! Channel message endpoints.
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::component::Component;
 use cordex_model::id::Id;
@@ -184,7 +183,7 @@ impl Client {
         &self,
         channel_id: Id<ChannelMarker>,
         message_id: Id<MessageMarker>,
-    ) -> impl Future<Output = Result<Message, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Message, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -222,8 +221,9 @@ impl Client {
         }
     }
 
-    /// Keep Discord's "bot is typing…" indicator active in `channel_id` until
+    /// Keep Discord's "bot is typingÃ¢â‚¬Â¦" indicator active in `channel_id` until
     /// the returned [`Typing`](crate::Typing) guard is dropped.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn start_typing(&self, channel_id: Id<ChannelMarker>) -> crate::Typing {
         crate::Typing::start(self.clone(), channel_id)
     }
@@ -258,7 +258,7 @@ impl Client {
         }
     }
 
-    /// Bulk-delete 2–100 messages: `POST /channels/{channel_id}/messages/bulk-delete`.
+    /// Bulk-delete 2Ã¢â‚¬â€œ100 messages: `POST /channels/{channel_id}/messages/bulk-delete`.
     pub fn delete_messages(
         &self,
         channel_id: Id<ChannelMarker>,
@@ -366,7 +366,7 @@ macro_rules! message_setters {
                 self
             }
 
-            /// Message flags (`SUPPRESS_EMBEDS`, `IS_COMPONENTS_V2`, …).
+            /// Message flags (`SUPPRESS_EMBEDS`, `IS_COMPONENTS_V2`, Ã¢â‚¬Â¦).
             #[must_use]
             pub fn flags(mut self, flags: MessageFlags) -> Self {
                 self.body.flags = Some(flags);
@@ -495,7 +495,7 @@ impl EditMessage {
 }
 
 impl GetChannelMessages {
-    /// Page size (1–100, Discord default 50).
+    /// Page size (1Ã¢â‚¬â€œ100, Discord default 50).
     #[must_use]
     pub fn limit(mut self, limit: u8) -> Self {
         self.limit = Some(limit.clamp(1, 100));
@@ -590,7 +590,7 @@ impl DeleteMessages {
         let n = self.message_ids.len();
         if !(2..=100).contains(&n) {
             return Err(HttpError::validation(
-                format!("bulk delete needs 2–100 message ids (got {n})").into_boxed_str(),
+                format!("bulk delete needs 2Ã¢â‚¬â€œ100 message ids (got {n})").into_boxed_str(),
             ));
         }
         self.client
@@ -679,7 +679,7 @@ impl GetChannelPins {
         self
     }
 
-    /// Page size (1–50, Discord default 50).
+    /// Page size (1Ã¢â‚¬â€œ50, Discord default 50).
     #[must_use]
     pub fn limit(mut self, limit: u8) -> Self {
         self.limit = Some(limit.clamp(1, 50));
@@ -766,7 +766,7 @@ pub(crate) async fn send_message(
 
 impl IntoFuture for CreateMessage {
     type Output = Result<Message, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -775,7 +775,7 @@ impl IntoFuture for CreateMessage {
 
 impl IntoFuture for EditMessage {
     type Output = Result<Message, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -784,7 +784,7 @@ impl IntoFuture for EditMessage {
 
 impl IntoFuture for GetChannelMessages {
     type Output = Result<Vec<Message>, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -793,7 +793,7 @@ impl IntoFuture for GetChannelMessages {
 
 impl IntoFuture for DeleteMessage {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -802,7 +802,7 @@ impl IntoFuture for DeleteMessage {
 
 impl IntoFuture for DeleteMessages {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -811,7 +811,7 @@ impl IntoFuture for DeleteMessages {
 
 impl IntoFuture for PinMessage {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -820,7 +820,7 @@ impl IntoFuture for PinMessage {
 
 impl IntoFuture for UnpinMessage {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -829,7 +829,7 @@ impl IntoFuture for UnpinMessage {
 
 impl IntoFuture for GetChannelPins {
     type Output = Result<ChannelPins, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

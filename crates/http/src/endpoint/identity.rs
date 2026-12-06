@@ -1,7 +1,6 @@
 //! Application identity profiles (resources/application-identity-profile.mdx).
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::id::Id;
 use cordex_model::id::marker::{ApplicationMarker, UserMarker};
@@ -82,7 +81,7 @@ impl UpdateApplicationIdentityProfile {
 
 impl IntoFuture for UpdateApplicationIdentityProfile {
     type Output = Result<Option<ApplicationIdentityProfile>, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -151,7 +150,7 @@ impl Client {
         provider_type: impl Into<String>,
         provider_issued_user_id: impl Into<String>,
         provider_id: Option<&str>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let provider_type = provider_type.into();
         let provider_issued_user_id = provider_issued_user_id.into();

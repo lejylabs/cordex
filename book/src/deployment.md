@@ -23,6 +23,14 @@ panic = "unwind"
 static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 ```
 
+## Hosting Models: VPS vs. Serverless
+
+`cordex` supports both traditional long-running deployments and serverless HTTP interactions:
+
+- **Traditional / VPS / Containers (Gateway + optional HTTP):** Run `Bot::run()` on any Linux/Windows host, Docker container, or Kubernetes pod with persistent WebSocket shards, optional in-memory/Redis cache, voice/Lavalink, and `cordex-axum` `/healthz` + `/readyz` probes.
+- **Native Serverless (AWS Lambda, Cloud Run, Fly.io):** Mount `cordex_axum::bot_interactions_router` (or `InteractionEndpoint`) to handle Discord HTTP interactions with `200 OK` JSON responses, Ed25519 verification, and 5-minute replay protection.
+- **Edge / WASM Serverless (Cloudflare Workers, Deno Deploy, Fastly Compute):** Use `cordex = { default-features = false, features = ["http", "interactions-verify"] }` on `wasm32-unknown-unknown` with `verify_and_parse`, a custom `Transport` (e.g. `worker::Fetch`), and `InteractionHandle::from_deferred`. See [HTTP Interactions & Serverless](http-interactions.md).
+
 ## Observability
 
 - **Tracing:** `cordex` emits structured `tracing` spans (`shard{id=...}`, `http.request{method, route}`) without ever logging tokens.

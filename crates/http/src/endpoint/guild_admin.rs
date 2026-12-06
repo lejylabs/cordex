@@ -226,7 +226,7 @@ impl Client {
         &self,
         guild_id: Id<GuildMarker>,
         positions: impl IntoIterator<Item = (Id<ChannelMarker>, i32)>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let positions: Vec<ChannelPosition> = positions
             .into_iter()
@@ -291,7 +291,7 @@ impl Client {
         &self,
         guild_id: Id<GuildMarker>,
         nick: Option<&str>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let body = serde_json::json!({ "nick": nick });
         async move {
@@ -310,7 +310,7 @@ impl Client {
         guild_id: Id<GuildMarker>,
         user_ids: Vec<Id<UserMarker>>,
         delete_message_seconds: u32,
-    ) -> impl Future<Output = Result<BulkBan, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<BulkBan, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             if user_ids.is_empty() || user_ids.len() > 200 {
@@ -404,7 +404,7 @@ impl Client {
         &self,
         guild_id: Id<GuildMarker>,
         style: Option<&'static str>,
-    ) -> impl Future<Output = Result<Bytes, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Bytes, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             let mut req = client.get(Route::raw("/guilds/{guild_id}/widget.png", guild_id));

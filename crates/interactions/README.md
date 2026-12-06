@@ -15,9 +15,13 @@ HTTP interaction endpoint.
 - **Typed options** (`CommandOptions`): strings, numbers, users with their
   member, roles, channels, attachments, subcommands, autocomplete focus.
 - **`Modal`** builder and `Reply` for messages, embeds and components.
-- **HTTP interactions** (features `verify` and `server`): Ed25519 signature
-  check for any web framework, or a standalone hyper endpoint with PING
-  handling, body cap and timestamp check.
+- **HTTP interactions & Serverless (`wasm32`)** (features `verify` and `server`):
+  Ed25519 signature verification (`verify_signature`, `verify_and_parse`,
+  `is_timestamp_fresh`, `VerifiedPayload`) for Cloudflare Workers, AWS Lambda,
+  Axum, or any other runtime, `InteractionHandle::from_deferred` /
+  `with_http_sink` for HTTP responses and deferred follow-ups, or a standalone
+  hyper endpoint (`InteractionEndpoint`) with PING handling, body cap, and
+  timestamp check.
 
 Most bots use the facade crate [`cordex`][facade], whose `Bot` routes
 interactions to your handlers.
@@ -55,7 +59,7 @@ async fn on_interaction(
 | Feature | Default | Content |
 |---|---|---|
 | `macros` | no | Optional `#[derive(CommandArgs)]` and `#[derive(CommandChoice)]` |
-| `verify` | no | `PublicKey` and `verify_signature` (Ed25519) |
+| `verify` | no | `PublicKey`, `verify_signature`, `verify_and_parse`, `is_timestamp_fresh` (Ed25519, `wasm32`-ready) |
 | `server` | no | `InteractionEndpoint`: standalone hyper endpoint (implies `verify`) |
 
 ## License

@@ -30,7 +30,7 @@ json_request! {
         metadata: Option<HashMap<Box<str>, Box<str>>>,
         /// Up to 25 members.
         members: &[LobbyMemberWrite],
-        /// Idle shutdown delay (5–604800).
+        /// Idle shutdown delay (5â€“604800).
         idle_timeout_seconds: u32,
     }
 }
@@ -40,7 +40,7 @@ json_request! {
     CreateOrJoinLobby -> Lobby => send_json {
         /// Secret identifying the lobby (max 250 characters).
         secret: &str,
-        /// Idle shutdown delay (5–604800).
+        /// Idle shutdown delay (5â€“604800).
         idle_timeout_seconds: u32,
         /// Overwrites lobby metadata.
         lobby_metadata: Option<HashMap<Box<str>, Box<str>>>,
@@ -56,7 +56,7 @@ json_request! {
         metadata: Option<HashMap<Box<str>, Box<str>>>,
         /// Replacement member list (up to 25).
         members: &[LobbyMemberWrite],
-        /// Idle shutdown delay (5–604800).
+        /// Idle shutdown delay (5â€“604800).
         idle_timeout_seconds: u32,
     }
 }
@@ -68,7 +68,7 @@ json_request! {
         metadata: Option<HashMap<Box<str>, Box<str>>>,
         /// Member flags.
         flags: LobbyMemberFlags,
-        /// Extra display name (1–80); `None` clears it.
+        /// Extra display name (1â€“80); `None` clears it.
         additional_name: Option<&str>,
     }
 }
@@ -96,7 +96,7 @@ json_request! {
 query_request! {
     /// `GET /lobbies/{lobby_id}/messages`.
     GetLobbyMessages -> Vec<LobbyMessage> {
-        /// Page size (1–200, Discord default 50).
+        /// Page size (1â€“200, Discord default 50).
         limit: u8,
     }
 }
@@ -168,7 +168,7 @@ impl Client {
         &self,
         lobby_id: Id<LobbyMarker>,
         members: Vec<LobbyMemberWrite>,
-    ) -> impl Future<Output = Result<Vec<LobbyMember>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<LobbyMember>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             if members.is_empty() || members.len() > LOBBY_MEMBERS_PER_REQUEST {
@@ -225,7 +225,7 @@ impl Client {
         lobby_id: Id<LobbyMarker>,
         message_id: Id<MessageMarker>,
         metadata: HashMap<Box<str>, Box<str>>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             if metadata.len() > 5 {

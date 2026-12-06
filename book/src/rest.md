@@ -70,5 +70,9 @@ client
 
 ## Rate Limiting & Metrics
 
-- Per-route buckets and global rate limits are handled automatically with retry-after backoff.
+- Per-route buckets and global rate limits are handled automatically with retry-after backoff (`InProcessRateLimiter`, optional `RedisRateLimiter`, or `NoopRateLimiter` for ephemeral serverless isolates).
 - Inspect live counters via `client.metrics()` (`ClientMetrics`: total requests, transport errors, timeouts, 429s by scope, 5xx, active buckets) or export them via the optional `metrics` feature.
+
+## Custom Transport & `wasm32` (Serverless)
+
+`cordex-http` compiles to `wasm32-unknown-unknown` without Tokio or native TLS. On `wasm32`, `Transport` and `RateLimiter` do not require `Send + Sync` (so JS `fetch` / Cloudflare Workers `worker::Fetch` futures work directly), and `NoopRateLimiter` is used by default. Plug in your platform transport via `ClientBuilder::custom_transport(...)` — see [HTTP Interactions & Serverless](http-interactions.md) for a full Cloudflare Workers example.

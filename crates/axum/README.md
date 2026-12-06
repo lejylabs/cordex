@@ -4,8 +4,9 @@
 
 Axum integration for [cordex].
 
-- **`VerifiedInteraction`**: Axum extractor that verifies Discord's Ed25519 signature (`X-Signature-Ed25519` + `X-Signature-Timestamp`) and returns `401 Unauthorized` on failure.
+- **`VerifiedInteraction`**: Axum extractor that verifies Discord's Ed25519 signature (`X-Signature-Ed25519` + `X-Signature-Timestamp`) and 5-minute timestamp freshness (replay protection), returning `401 Unauthorized` on failure.
 - **`interactions_router`**: ready-to-mount `axum::Router` for `POST /` with automatic `PING` → `PONG` handling.
+- **`bot_interactions_router`**: bridges verified HTTP interactions directly into a `cordex::bot::OfflineBot` (`Bot::into_offline`), returning Discord-compliant `200 OK` JSON `InteractionResponse` bodies (or `503 Service Unavailable` on timeout) while deferred follow-ups continue via REST.
 - **`health_router`**: ready-to-mount `/healthz` (`200 OK`) and `/readyz` (`200 OK` / `503 Service Unavailable`) routes backed by `cordex::bot::HealthSnapshot`.
 
 ## License

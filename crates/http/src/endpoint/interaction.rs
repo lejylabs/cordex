@@ -1,7 +1,6 @@
 //! Interaction callback and follow-ups.
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::component::Component;
 use cordex_model::id::Id;
@@ -28,7 +27,7 @@ impl Client {
         interaction_id: Id<InteractionMarker>,
         token: &InteractionToken,
         response: &InteractionResponse,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let token = token.expose().to_owned();
         let mut response = response.clone();
@@ -53,7 +52,7 @@ impl Client {
         interaction_id: Id<InteractionMarker>,
         token: &InteractionToken,
         response: &InteractionResponse,
-    ) -> impl Future<Output = Result<InteractionCallbackResponse, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<InteractionCallbackResponse, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let token = token.expose().to_owned();
         let mut response = response.clone();
@@ -91,7 +90,7 @@ impl Client {
         &self,
         application_id: Id<ApplicationMarker>,
         token: &InteractionToken,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let token = token.expose().to_owned();
         async move {
@@ -199,7 +198,7 @@ macro_rules! followup_setters {
                 self
             }
 
-            /// Message flags (`EPHEMERAL`, …).
+            /// Message flags (`EPHEMERAL`, Ã¢â‚¬Â¦).
             #[must_use]
             pub fn flags(mut self, flags: MessageFlags) -> Self {
                 self.body.flags = Some(flags);
@@ -318,7 +317,7 @@ async fn followup_send(
 
 impl IntoFuture for UpdateInteractionResponse {
     type Output = Result<Message, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -327,7 +326,7 @@ impl IntoFuture for UpdateInteractionResponse {
 
 impl IntoFuture for CreateFollowupMessage {
     type Output = Result<Message, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -343,7 +342,7 @@ impl Client {
         token: &cordex_model::token::InteractionToken,
     ) -> impl std::future::Future<
         Output = Result<cordex_model::message::Message, crate::error::HttpError>,
-    > + Send
+    > + crate::MaybeSend
     + 'static {
         let client = self.clone();
         let token = token.expose().to_owned();

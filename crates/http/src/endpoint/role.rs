@@ -1,7 +1,6 @@
 //! Guild role mutators.
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::guild::Role;
 use cordex_model::id::Id;
@@ -50,7 +49,7 @@ impl Client {
         &self,
         guild_id: Id<GuildMarker>,
         positions: impl IntoIterator<Item = (Id<RoleMarker>, i32)>,
-    ) -> impl Future<Output = Result<Vec<Role>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<Role>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let positions: Vec<RolePosition> = positions
             .into_iter()
@@ -157,7 +156,7 @@ impl CreateRole {
 
 impl IntoFuture for CreateRole {
     type Output = Result<Role, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -192,7 +191,7 @@ impl UpdateRole {
 
 impl IntoFuture for UpdateRole {
     type Output = Result<Role, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -229,7 +228,7 @@ impl DeleteRole {
 
 impl IntoFuture for DeleteRole {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

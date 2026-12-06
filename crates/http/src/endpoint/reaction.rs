@@ -1,7 +1,6 @@
 //! Message reaction endpoints.
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::id::Id;
 use cordex_model::id::marker::{ChannelMarker, MessageMarker, UserMarker};
@@ -19,7 +18,7 @@ impl Client {
         channel_id: Id<ChannelMarker>,
         message_id: Id<MessageMarker>,
         emoji: impl Into<String>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let emoji = emoji.into();
         async move {
@@ -39,7 +38,7 @@ impl Client {
         channel_id: Id<ChannelMarker>,
         message_id: Id<MessageMarker>,
         emoji: impl Into<String>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let emoji = emoji.into();
         async move {
@@ -75,7 +74,7 @@ impl Client {
         &self,
         channel_id: Id<ChannelMarker>,
         message_id: Id<MessageMarker>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -94,7 +93,7 @@ impl Client {
         channel_id: Id<ChannelMarker>,
         message_id: Id<MessageMarker>,
         emoji: impl Into<String>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let emoji = emoji.into();
         async move {
@@ -133,7 +132,7 @@ impl DeleteUserReaction {
 
 impl IntoFuture for DeleteUserReaction {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

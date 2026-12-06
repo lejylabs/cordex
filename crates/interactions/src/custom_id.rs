@@ -3,6 +3,7 @@
 //! Lets persistent buttons and menus survive bot restarts without a database
 //! while preventing users from forging `owner_id`, `page`, or expired actions.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cordex_model::id::UserId;
@@ -200,6 +201,10 @@ impl CustomIdSigner {
     }
 
     /// Verify using the current wall-clock time.
+    ///
+    /// Unavailable on `wasm32` where `SystemTime::now()` panics; pass the
+    /// host clock timestamp to [`Self::verify`] instead.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn verify_now(&self, raw: &str) -> Result<SignedCustomId, CustomIdError> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)

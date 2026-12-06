@@ -30,4 +30,7 @@ pub use server::{InteractionEndpoint, InteractionEndpointBuilder};
 pub use sync::{SyncReport, dev_guild_id_from_env, diff_commands};
 pub use v2::{LayoutBuilder, LayoutError};
 #[cfg(feature = "verify")]
-pub use verify::{PublicKey, verify_signature};
+pub use verify::{
+    DEFAULT_MAX_TIMESTAMP_AGE_SECS, PublicKey, VerifiedPayload, is_timestamp_fresh,
+    verify_and_parse, verify_signature,
+};

@@ -17,7 +17,7 @@ impl Client {
     pub fn get_guild(
         &self,
         guild_id: Id<GuildMarker>,
-    ) -> impl Future<Output = Result<Guild, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Guild, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -32,7 +32,7 @@ impl Client {
     pub fn get_guild_channels(
         &self,
         guild_id: Id<GuildMarker>,
-    ) -> impl Future<Output = Result<Vec<Channel>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<Channel>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -47,7 +47,7 @@ impl Client {
         &self,
         guild_id: Id<GuildMarker>,
         user_id: Id<UserMarker>,
-    ) -> impl Future<Output = Result<Member, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Member, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -64,7 +64,7 @@ impl Client {
     pub fn get_guild_roles(
         &self,
         guild_id: Id<GuildMarker>,
-    ) -> impl Future<Output = Result<Vec<Role>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<Role>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -78,7 +78,7 @@ impl Client {
     pub fn get_guild_invites(
         &self,
         guild_id: Id<GuildMarker>,
-    ) -> impl Future<Output = Result<Vec<Invite>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<Invite>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client

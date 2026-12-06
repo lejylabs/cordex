@@ -33,16 +33,34 @@ pub struct RawResponse {
     pub body: Bytes,
 }
 
+/// Future returned by [`Transport::send`].
+///
+/// Requires `Send` on native targets; omits `Send` on `wasm32` so browser and
+/// Cloudflare Workers `fetch` adapters (`JsFuture`) can implement [`Transport`]
+/// without `unsafe` or wrapper hacks.
+#[cfg(not(target_arch = "wasm32"))]
+pub type TransportFuture<'a> = Pin<Box<dyn Future<Output = Result<RawResponse, HttpError>> + Send + 'a>>;
+
+/// Future returned by [`Transport::send`] on `wasm32` (`!Send` JS futures supported).
+#[cfg(target_arch = "wasm32")]
+pub type TransportFuture<'a> = Pin<Box<dyn Future<Output = Result<RawResponse, HttpError>> + 'a>>;
+
 /// Outgoing HTTP transport.
 ///
 /// Production uses hyper + rustls; custom implementations allow plugging in
-/// proxies, mocks, or `wasm32` `fetch` adapters.
+/// proxies, mocks, or `wasm32` `fetch` adapters (e.g. Cloudflare Workers).
+#[cfg(not(target_arch = "wasm32"))]
 pub trait Transport: Send + Sync + 'static {
     /// Send a single HTTP request and return the buffered [`RawResponse`].
-    fn send(
-        &self,
-        request: Request<Bytes>,
-    ) -> Pin<Box<dyn Future<Output = Result<RawResponse, HttpError>> + Send + '_>>;
+    fn send(&self, request: Request<Bytes>) -> TransportFuture<'_>;
+}
+
+/// Outgoing HTTP transport on `wasm32` (does not require `Send + Sync` so JS
+/// `fetch` / Cloudflare Workers handles can be stored directly).
+#[cfg(target_arch = "wasm32")]
+pub trait Transport: 'static {
+    /// Send a single HTTP request and return the buffered [`RawResponse`].
+    fn send(&self, request: Request<Bytes>) -> TransportFuture<'_>;
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -154,15 +172,24 @@ impl<F> FnTransport<F> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl<F, Fut> Transport for FnTransport<F>
 where
     F: Fn(Request<Bytes>) -> Fut + Send + Sync + 'static,
     Fut: Future<Output = Result<RawResponse, HttpError>> + Send + 'static,
 {
-    fn send(
-        &self,
-        request: Request<Bytes>,
-    ) -> Pin<Box<dyn Future<Output = Result<RawResponse, HttpError>> + Send + '_>> {
+    fn send(&self, request: Request<Bytes>) -> TransportFuture<'_> {
+        Box::pin((self.f)(request))
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+impl<F, Fut> Transport for FnTransport<F>
+where
+    F: Fn(Request<Bytes>) -> Fut + 'static,
+    Fut: Future<Output = Result<RawResponse, HttpError>> + 'static,
+{
+    fn send(&self, request: Request<Bytes>) -> TransportFuture<'_> {
         Box::pin((self.f)(request))
     }
 }

@@ -1,7 +1,6 @@
 //! Entitlement list.
 
-use std::future::{Future, IntoFuture};
-use std::pin::Pin;
+use std::future::IntoFuture;
 
 use cordex_model::entitlement::Entitlement;
 use cordex_model::id::Id;
@@ -72,7 +71,7 @@ impl GetEntitlements {
         self
     }
 
-    /// Page size (1–100, Discord default 100).
+    /// Page size (1Ã¢â‚¬â€œ100, Discord default 100).
     #[must_use]
     pub fn limit(mut self, limit: u8) -> Self {
         self.limit = Some(limit.clamp(1, 100));
@@ -132,7 +131,7 @@ impl GetEntitlements {
 
 impl IntoFuture for GetEntitlements {
     type Output = Result<Vec<Entitlement>, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

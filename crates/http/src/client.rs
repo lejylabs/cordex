@@ -10,10 +10,16 @@ use cordex_model::message::AllowedMentions;
 use http::{HeaderValue, Method, Uri};
 
 use crate::error::HttpError;
-use crate::limiter::{InProcessRateLimiter, InvalidRequestGuard, RateLimiter};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::limiter::InProcessRateLimiter;
+#[cfg(target_arch = "wasm32")]
+use crate::limiter::NoopRateLimiter;
+use crate::limiter::{InvalidRequestGuard, RateLimiter};
 use crate::request::RequestBuilder;
 use crate::route::Route;
-use crate::transport::{HyperTransport, Transport};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::transport::HyperTransport;
+use crate::transport::Transport;
 
 /// Mandatory Discord User-Agent.
 pub const USER_AGENT: &str = concat!(
@@ -55,8 +61,11 @@ pub(crate) struct ClientInner {
     pub authorization: HeaderValue,
     pub user_agent: HeaderValue,
     pub base_url: Uri,
+    #[cfg(not(target_arch = "wasm32"))]
     pub request_timeout: Duration,
+    #[cfg(not(target_arch = "wasm32"))]
     pub retry_after_cap: Duration,
+    #[cfg(not(target_arch = "wasm32"))]
     pub max_retries: u32,
     pub transport: Arc<dyn Transport>,
     pub limiter: Arc<dyn RateLimiter>,
@@ -88,6 +97,7 @@ impl ClientCounters {
         Self::bump_named(&self.requests, "cordex_http_requests_total");
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn inc_timeouts(&self) {
         Self::bump_named(&self.timeouts, "cordex_http_timeouts_total");
     }
@@ -459,9 +469,13 @@ impl ClientBuilder {
                 ));
             }
         };
-        let limiter = self
-            .limiter
-            .unwrap_or_else(|| Arc::new(InProcessRateLimiter::with_global_rps(self.global_rps)));
+        let limiter: Arc<dyn RateLimiter> = match self.limiter {
+            Some(l) => l,
+            #[cfg(not(target_arch = "wasm32"))]
+            None => Arc::new(InProcessRateLimiter::with_global_rps(self.global_rps)),
+            #[cfg(target_arch = "wasm32")]
+            None => Arc::new(NoopRateLimiter),
+        };
 
         Ok(Client {
             inner: Arc::new(ClientInner {
@@ -470,8 +484,11 @@ impl ClientBuilder {
                 authorization,
                 user_agent,
                 base_url,
+                #[cfg(not(target_arch = "wasm32"))]
                 request_timeout: self.request_timeout,
+                #[cfg(not(target_arch = "wasm32"))]
                 retry_after_cap: self.retry_after_cap,
+                #[cfg(not(target_arch = "wasm32"))]
                 max_retries: self.max_retries,
                 transport,
                 limiter,

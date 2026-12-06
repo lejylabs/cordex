@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http::header::{AUTHORIZATION, CONTENT_TYPE, USER_AGENT};
-use http::{HeaderValue, Method, Request, Uri};
+#[cfg(not(target_arch = "wasm32"))]
+use http::Method;
+use http::{HeaderValue, Request, Uri};
 use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -201,6 +203,7 @@ pub fn encode_audit_log_reason(reason: &str) -> Result<HeaderValue, HttpError> {
         .map_err(|_| HttpError::validation("audit log reason is not a valid header value"))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn is_idempotent(method: &Method) -> bool {
     method == Method::GET
         || method == Method::HEAD
@@ -208,6 +211,7 @@ fn is_idempotent(method: &Method) -> bool {
         || method == Method::DELETE
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn jittered_backoff(attempt: u32) -> Duration {
     let exp = attempt.min(4);
     let base_ms = (100u64 << exp).min(1600);
@@ -325,6 +329,7 @@ async fn execute(builder: RequestBuilder) -> Result<Response, HttpError> {
     }
     inner.guard.check()?;
 
+    #[cfg(not(target_arch = "wasm32"))]
     let mut retries = 0u32;
     loop {
         if inner.poisoned.load(Ordering::SeqCst) {
@@ -348,26 +353,37 @@ async fn execute(builder: RequestBuilder) -> Result<Response, HttpError> {
         )?;
 
         inner.counters.inc_requests();
-        let timed =
-            tokio::time::timeout(inner.request_timeout, inner.transport.send(request)).await;
-        let raw = match timed {
-            Err(_) => {
-                inner.counters.inc_timeouts();
-                return Err(HttpError::Timeout);
-            }
-            Ok(Err(err)) => {
-                inner.counters.inc_transport_errors();
-                if is_idempotent(&route.method) && retries < inner.max_retries {
-                    retries += 1;
-                    let wait = jittered_backoff(retries - 1);
-                    tracing::debug!(retries, wait = ?wait, "transport error, retrying");
-                    drop(permit);
-                    tokio::time::sleep(wait).await;
-                    continue;
+        #[cfg(not(target_arch = "wasm32"))]
+        let raw = {
+            let timed =
+                tokio::time::timeout(inner.request_timeout, inner.transport.send(request)).await;
+            match timed {
+                Err(_) => {
+                    inner.counters.inc_timeouts();
+                    return Err(HttpError::Timeout);
                 }
+                Ok(Err(err)) => {
+                    inner.counters.inc_transport_errors();
+                    if is_idempotent(&route.method) && retries < inner.max_retries {
+                        retries += 1;
+                        let wait = jittered_backoff(retries - 1);
+                        tracing::debug!(retries, wait = ?wait, "transport error, retrying");
+                        drop(permit);
+                        tokio::time::sleep(wait).await;
+                        continue;
+                    }
+                    return Err(err);
+                }
+                Ok(Ok(raw)) => raw,
+            }
+        };
+        #[cfg(target_arch = "wasm32")]
+        let raw = match inner.transport.send(request).await {
+            Err(err) => {
+                inner.counters.inc_transport_errors();
                 return Err(err);
             }
-            Ok(Ok(raw)) => raw,
+            Ok(raw) => raw,
         };
 
         permit.committed = true;
@@ -392,6 +408,7 @@ async fn execute(builder: RequestBuilder) -> Result<Response, HttpError> {
 
         if raw.status.as_u16() == 429 {
             let info = parse_429(&raw);
+            #[cfg(not(target_arch = "wasm32"))]
             if retries < inner.max_retries && info.wait <= inner.retry_after_cap {
                 retries += 1;
                 tracing::debug!(retries, wait = ?info.wait, global = info.global, "429, retrying");
@@ -406,6 +423,7 @@ async fn execute(builder: RequestBuilder) -> Result<Response, HttpError> {
         }
 
         if matches!(raw.status.as_u16(), 502..=504) {
+            #[cfg(not(target_arch = "wasm32"))]
             if is_idempotent(&route.method) && retries < inner.max_retries {
                 retries += 1;
                 let wait = jittered_backoff(retries - 1);

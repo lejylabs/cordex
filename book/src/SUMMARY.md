@@ -17,7 +17,7 @@
 - [Gateway, Intents & Events](gateway.md)
 - [REST Client (`cordex-http`)](rest.md)
 - [Sharding & Resharding](sharding.md)
-- [HTTP Interactions](http-interactions.md)
+- [HTTP Interactions & Serverless](http-interactions.md)
 - [Voice & Lavalink (`cordex-voice`, `cordex-lavalink`)](voice.md)
 
 # Guides & Reference
@@ -40,6 +40,7 @@
 - [Contributing](contributing.md)
 - [Changelog](changelog.md)
   - [Unreleased](changelog/unreleased.md)
+  - [0.3.2](changelog/0.3.2.md)
   - [0.3.1](changelog/0.3.1.md)
   - [0.3.0](changelog/0.3.0.md)
   - [0.2.6](changelog/0.2.6.md)

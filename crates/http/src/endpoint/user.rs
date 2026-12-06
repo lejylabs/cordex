@@ -22,13 +22,13 @@ impl Client {
     /// `GET /gateway/bot`.
     pub fn gateway_bot(
         &self,
-    ) -> impl Future<Output = Result<GatewayBot, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<GatewayBot, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move { client.get(Route::new("/gateway/bot")).send_json().await }
     }
 
     /// `GET /users/@me`.
-    pub fn current_user(&self) -> impl Future<Output = Result<User, HttpError>> + Send + 'static {
+    pub fn current_user(&self) -> impl Future<Output = Result<User, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move { client.get(Route::new("/users/@me")).send_json().await }
     }
@@ -37,7 +37,7 @@ impl Client {
     pub fn user(
         &self,
         user_id: Id<UserMarker>,
-    ) -> impl Future<Output = Result<User, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<User, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -47,11 +47,11 @@ impl Client {
         }
     }
 
-    /// `POST /users/@me/channels` — open a DM.
+    /// `POST /users/@me/channels` â€” open a DM.
     pub fn create_dm(
         &self,
         recipient_id: Id<UserMarker>,
-    ) -> impl Future<Output = Result<Channel, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Channel, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -66,7 +66,7 @@ impl Client {
     pub fn leave_guild(
         &self,
         guild_id: Id<GuildMarker>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -121,7 +121,7 @@ impl UpdateCurrentUser {
 
 impl std::future::IntoFuture for UpdateCurrentUser {
     type Output = Result<User, HttpError>;
-    type IntoFuture = std::pin::Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(async move {
@@ -189,7 +189,7 @@ impl Client {
         connection: &cordex_model::user::ApplicationRoleConnection,
     ) -> impl std::future::Future<
         Output = Result<cordex_model::user::ApplicationRoleConnection, crate::error::HttpError>,
-    > + Send
+    > + crate::MaybeSend
     + 'static {
         let client = self.clone();
         let body = serde_json::to_value(connection);

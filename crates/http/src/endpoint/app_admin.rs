@@ -382,7 +382,7 @@ impl Client {
         sku_id: Id<SkuMarker>,
         owner_id: Id<cordex_model::id::marker::GenericMarker>,
         owner_type: u8,
-    ) -> impl Future<Output = Result<Entitlement, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Entitlement, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let body =
             serde_json::json!({ "sku_id": sku_id, "owner_id": owner_id, "owner_type": owner_type });
@@ -457,7 +457,7 @@ impl Client {
         &self,
         application_id: Id<ApplicationMarker>,
         records: Vec<RoleConnectionMetadata>,
-    ) -> impl Future<Output = Result<Vec<RoleConnectionMetadata>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<RoleConnectionMetadata>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             if records.len() > 5 {

@@ -13,7 +13,7 @@ pub use cordex_model as model;
 #[cfg(feature = "cache")]
 pub use cordex_cache as cache;
 
-#[cfg(all(feature = "cache", feature = "http"))]
+#[cfg(all(feature = "cache", feature = "http", not(target_arch = "wasm32")))]
 pub mod backfill;
 
 #[cfg(feature = "bot")]
@@ -223,7 +223,9 @@ pub mod prelude {
     #[cfg(feature = "gateway")]
     pub use cordex_gateway::{CloseMode, EventTypeFlags, Shard, ShardId, ShardManager, Standby};
     #[cfg(feature = "http")]
-    pub use cordex_http::{Client, InteractionClient, Typing};
+    pub use cordex_http::{Client, InteractionClient};
+    #[cfg(all(feature = "http", not(target_arch = "wasm32")))]
+    pub use cordex_http::Typing;
     #[cfg(feature = "interactions")]
     pub use cordex_interactions::{
         Choice, Command, CommandOption, CommandOptions, CustomIdSigner, InteractionHandle,

@@ -1,7 +1,6 @@
 //! Invite endpoints.
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::id::Id;
 use cordex_model::id::marker::ChannelMarker;
@@ -17,7 +16,7 @@ impl Client {
     pub fn get_invite(
         &self,
         code: impl Into<String>,
-    ) -> impl Future<Output = Result<Invite, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Invite, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let code = code.into();
         async move {
@@ -76,7 +75,7 @@ impl DeleteInvite {
 
 impl IntoFuture for DeleteInvite {
     type Output = Result<Invite, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -154,7 +153,7 @@ impl CreateChannelInvite {
 
 impl IntoFuture for CreateChannelInvite {
     type Output = Result<Invite, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

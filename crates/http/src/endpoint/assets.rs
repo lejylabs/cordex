@@ -110,7 +110,7 @@ impl Client {
         name: &str,
         image: &str,
         roles: &[Id<RoleMarker>],
-    ) -> impl Future<Output = Result<Emoji, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Emoji, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let check = check_data_uri(image, EMOJI_MAX_BYTES, "emoji image");
         let body = serde_json::json!({ "name": name, "image": image, "roles": roles });
@@ -150,7 +150,7 @@ impl Client {
     pub fn get_application_emojis(
         &self,
         application_id: Id<ApplicationMarker>,
-    ) -> impl Future<Output = Result<Vec<Emoji>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<Emoji>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             let list: Items<Emoji> = client
@@ -177,7 +177,7 @@ impl Client {
         application_id: Id<ApplicationMarker>,
         name: &str,
         image: &str,
-    ) -> impl Future<Output = Result<Emoji, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Emoji, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let check = check_data_uri(image, EMOJI_MAX_BYTES, "emoji image");
         let body = serde_json::json!({ "name": name, "image": image });
@@ -200,7 +200,7 @@ impl Client {
         application_id: Id<ApplicationMarker>,
         emoji_id: Id<EmojiMarker>,
         name: &str,
-    ) -> impl Future<Output = Result<Emoji, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Emoji, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let body = serde_json::json!({ "name": name });
         async move {
@@ -232,7 +232,7 @@ impl Client {
     /// `GET /sticker-packs`: Discord's standard sticker packs.
     pub fn get_sticker_packs(
         &self,
-    ) -> impl Future<Output = Result<Vec<StickerPack>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<StickerPack>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             let list: StickerPacks = client
@@ -270,7 +270,7 @@ impl Client {
         description: &str,
         tags: &str,
         file: &File,
-    ) -> impl Future<Output = Result<Sticker, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Sticker, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let body = if file.data.len() > STICKER_MAX_BYTES {
             Err(HttpError::Validation(
@@ -324,7 +324,7 @@ impl Client {
         channel_id: Id<ChannelMarker>,
         sound_id: Id<SoundMarker>,
         source_guild_id: Option<Id<GuildMarker>>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         let body = serde_json::json!({ "sound_id": sound_id, "source_guild_id": source_guild_id });
         async move {
@@ -349,7 +349,7 @@ impl Client {
     pub fn get_guild_soundboard_sounds(
         &self,
         guild_id: Id<GuildMarker>,
-    ) -> impl Future<Output = Result<Vec<SoundboardSound>, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Vec<SoundboardSound>, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             let list: Items<SoundboardSound> = client

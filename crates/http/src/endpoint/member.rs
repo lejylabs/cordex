@@ -1,7 +1,6 @@
 //! Guild member mutators.
 
-use std::future::{Future, IntoFuture};
-use std::pin::Pin;
+use std::future::IntoFuture;
 
 use cordex_model::guild::Member;
 use cordex_model::id::Id;
@@ -188,7 +187,7 @@ impl UpdateGuildMember {
 
 impl IntoFuture for UpdateGuildMember {
     type Output = Result<Member, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -226,7 +225,7 @@ impl AddGuildMemberRole {
 
 impl IntoFuture for AddGuildMemberRole {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -264,7 +263,7 @@ impl RemoveGuildMemberRole {
 
 impl IntoFuture for RemoveGuildMemberRole {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -301,7 +300,7 @@ impl RemoveGuildMember {
 
 impl IntoFuture for RemoveGuildMember {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

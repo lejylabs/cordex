@@ -16,11 +16,7 @@ typed, with a rate limiter that keeps your bot's IP safe.
   `client.get_audit_log(guild).limit(10).await`.
 - **Raw requests** for anything not typed yet (`Client::request`,
   `Route::raw`), with the same rate limiting.
-- **Pluggable**: `RateLimiter` trait for a shared limiter across processes,
-  3-tier `RequestPriority` (`Critical`, `Normal`, `Background`),
-  `default_allowed_mentions`, opt-in `oauth2` client, `#[cfg(unix)]`
-  `unix_socket` transport, TCP/HTTP2 keepalive, and mock transport for tests
-  (`cordex_http::mock`).
+- **Pluggable & Serverless (`wasm32`)**: `RateLimiter` trait (with `InProcessRateLimiter`, `RedisRateLimiter`, and `NoopRateLimiter`), pluggable `Transport` trait (`?Send` on `wasm32-unknown-unknown` for Cloudflare Workers `worker::Fetch` / JS `fetch`), 3-tier `RequestPriority` (`Critical`, `Normal`, `Background`), `default_allowed_mentions`, opt-in `oauth2` client, HTTP/SOCKS5 proxy & `#[cfg(unix)]` `unix_socket` transport, TCP/HTTP2 keepalive, and mock transport for tests (`cordex_http::mock`).
 
 Most bots use the facade crate [`cordex`][facade], which re-exports this crate.
 

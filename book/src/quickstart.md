@@ -20,7 +20,7 @@ Add `cordex` and `tokio` to `Cargo.toml` (requires Rust 1.95+):
 
 ```toml
 [dependencies]
-cordex = "0.3.0"
+cordex = "0.3.2"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 

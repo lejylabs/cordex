@@ -194,7 +194,7 @@ jobs:
         run: cargo xtask coverage --check
 
   wasm32:
-    name: wasm32 (model)
+    name: wasm32 (serverless)
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
@@ -214,4 +214,8 @@ jobs:
           shared-key: wasm32
 
       - name: cargo check wasm32-unknown-unknown
-        run: cargo check --target wasm32-unknown-unknown -p cordex-model --no-default-features
+        run: |
+          cargo check --target wasm32-unknown-unknown -p cordex-model --no-default-features
+          cargo check --target wasm32-unknown-unknown -p cordex-http --no-default-features
+          cargo check --target wasm32-unknown-unknown -p cordex-interactions --features verify
+          cargo check --target wasm32-unknown-unknown -p cordex --no-default-features --features http,interactions-verify

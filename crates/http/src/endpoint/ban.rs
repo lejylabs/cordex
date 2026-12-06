@@ -1,7 +1,6 @@
 //! Guild bans.
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::guild::Ban;
 use cordex_model::id::Id;
@@ -18,7 +17,7 @@ impl Client {
         &self,
         guild_id: Id<GuildMarker>,
         user_id: Id<UserMarker>,
-    ) -> impl Future<Output = Result<Ban, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<Ban, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -82,7 +81,7 @@ pub struct GetGuildBans {
 }
 
 impl GetGuildBans {
-    /// Page size (1–1000, Discord default 1000).
+    /// Page size (1Ã¢â‚¬â€œ1000, Discord default 1000).
     #[must_use]
     pub fn limit(mut self, limit: u16) -> Self {
         self.limit = Some(limit.clamp(1, 1000));
@@ -123,7 +122,7 @@ impl GetGuildBans {
 
 impl IntoFuture for GetGuildBans {
     type Output = Result<Vec<Ban>, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -146,7 +145,7 @@ pub struct CreateGuildBan {
 }
 
 impl CreateGuildBan {
-    /// Delete the user's messages from the last `seconds` (0–604800).
+    /// Delete the user's messages from the last `seconds` (0Ã¢â‚¬â€œ604800).
     pub fn delete_message_seconds(mut self, seconds: u32) -> Result<Self, HttpError> {
         if seconds > 604_800 {
             return Err(HttpError::validation(
@@ -181,7 +180,7 @@ impl CreateGuildBan {
 
 impl IntoFuture for CreateGuildBan {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -218,7 +217,7 @@ impl RemoveGuildBan {
 
 impl IntoFuture for RemoveGuildBan {
     type Output = Result<(), HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())

@@ -1,7 +1,6 @@
 //! Thread endpoints.
 
 use std::future::{Future, IntoFuture};
-use std::pin::Pin;
 
 use cordex_model::channel::{AutoArchiveDuration, Channel, ChannelType, ThreadMember};
 use cordex_model::component::Component;
@@ -84,7 +83,7 @@ impl Client {
     pub fn join_thread(
         &self,
         channel_id: Id<ChannelMarker>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -101,7 +100,7 @@ impl Client {
     pub fn leave_thread(
         &self,
         channel_id: Id<ChannelMarker>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -119,7 +118,7 @@ impl Client {
         &self,
         channel_id: Id<ChannelMarker>,
         user_id: Id<UserMarker>,
-    ) -> impl Future<Output = Result<(), HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<(), HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -136,7 +135,7 @@ impl Client {
     pub fn get_active_guild_threads(
         &self,
         guild_id: Id<GuildMarker>,
-    ) -> impl Future<Output = Result<ThreadList, HttpError>> + Send + 'static {
+    ) -> impl Future<Output = Result<ThreadList, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move {
             client
@@ -238,7 +237,7 @@ impl CreateThread {
 
 impl IntoFuture for CreateThread {
     type Output = Result<Channel, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -352,7 +351,7 @@ impl CreateForumThread {
         Ok(self)
     }
 
-    /// Message flags for the starter message (`SUPPRESS_EMBEDS`, `IS_COMPONENTS_V2`, …).
+    /// Message flags for the starter message (`SUPPRESS_EMBEDS`, `IS_COMPONENTS_V2`, Ã¢â‚¬Â¦).
     #[must_use]
     pub fn flags(mut self, flags: MessageFlags) -> Self {
         self.message.flags = Some(flags);
@@ -447,7 +446,7 @@ impl CreateForumThread {
 
 impl IntoFuture for CreateForumThread {
     type Output = Result<Channel, HttpError>;
-    type IntoFuture = Pin<Box<dyn Future<Output = Self::Output> + Send>>;
+    type IntoFuture = crate::BoxFuture<Self::Output>;
 
     fn into_future(self) -> Self::IntoFuture {
         Box::pin(self.send())
@@ -460,7 +459,7 @@ fn thread_name_len(name: &str) -> Result<(), HttpError> {
         Ok(())
     } else {
         Err(HttpError::validation(
-            format!("thread name is {n} characters; must be 1–100").into_boxed_str(),
+            format!("thread name is {n} characters; must be 1Ã¢â‚¬â€œ100").into_boxed_str(),
         ))
     }
 }

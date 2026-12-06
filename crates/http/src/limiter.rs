@@ -1,25 +1,39 @@
 //! In-process rate limiter and invalid-request guard.
 
+#[cfg(not(target_arch = "wasm32"))]
 use std::borrow::Cow;
+#[cfg(not(target_arch = "wasm32"))]
 use std::collections::{HashMap, VecDeque, hash_map::DefaultHasher};
+#[cfg(not(target_arch = "wasm32"))]
 use std::fmt;
 use std::future::Future;
+#[cfg(not(target_arch = "wasm32"))]
 use std::hash::{Hash, Hasher};
 use std::pin::Pin;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(target_arch = "wasm32")]
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use http::{HeaderMap, StatusCode};
+#[cfg(not(target_arch = "wasm32"))]
 use parking_lot::Mutex;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::sync::Notify;
+#[cfg(not(target_arch = "wasm32"))]
 use tokio::time::Instant;
 
 use crate::error::HttpError;
 use crate::route::Route;
 
+#[cfg(not(target_arch = "wasm32"))]
 const SHARDS: usize = 16;
+#[cfg(not(target_arch = "wasm32"))]
 const BUCKET_TTL: Duration = Duration::from_mins(10);
+#[cfg(not(target_arch = "wasm32"))]
 const INVALID_WINDOW: Duration = Duration::from_mins(10);
+#[cfg(not(target_arch = "wasm32"))]
 const DEFAULT_GLOBAL_RPS: u32 = 50;
 pub(crate) const DEFAULT_WARN_AT: u32 = 8000;
 pub(crate) const DEFAULT_REJECT_AT: u32 = 9500;
@@ -65,27 +79,35 @@ pub enum RequestPriority {
     Background = 2,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl RequestPriority {
     const fn index(self) -> usize {
         self as usize
     }
 }
 
-/// Pluggable rate limiter. The default is [`InProcessRateLimiter`].
+/// Future returned by [`RateLimiter::acquire`].
+#[cfg(not(target_arch = "wasm32"))]
+pub type LimiterFuture<'a> = Pin<Box<dyn Future<Output = Result<(), HttpError>> + Send + 'a>>;
+
+/// Future returned by [`RateLimiter::acquire`] on `wasm32` (`!Send` supported).
+#[cfg(target_arch = "wasm32")]
+pub type LimiterFuture<'a> = Pin<Box<dyn Future<Output = Result<(), HttpError>> + 'a>>;
+
+/// Pluggable rate limiter. The default is `InProcessRateLimiter` on native
+/// targets and [`NoopRateLimiter`] on `wasm32`.
+#[cfg(not(target_arch = "wasm32"))]
 pub trait RateLimiter: Send + Sync + 'static {
     /// Wait until `route` may be sent. Decrements the bucket; call [`record`](Self::record)
     /// after a response or [`release`](Self::release) if no usable headers came back.
-    fn acquire<'a>(
-        &'a self,
-        route: &'a Route,
-    ) -> Pin<Box<dyn Future<Output = Result<(), HttpError>> + Send + 'a>>;
+    fn acquire<'a>(&'a self, route: &'a Route) -> LimiterFuture<'a>;
 
     /// Priority-aware variant of [`Self::acquire`]. Defaults to [`Self::acquire`].
     fn acquire_with_priority<'a>(
         &'a self,
         route: &'a Route,
         _priority: RequestPriority,
-    ) -> Pin<Box<dyn Future<Output = Result<(), HttpError>> + Send + 'a>> {
+    ) -> LimiterFuture<'a> {
         self.acquire(route)
     }
 
@@ -102,6 +124,60 @@ pub trait RateLimiter: Send + Sync + 'static {
         None
     }
 }
+
+/// Pluggable rate limiter on `wasm32` (does not require `Send + Sync`).
+#[cfg(target_arch = "wasm32")]
+pub trait RateLimiter: 'static {
+    /// Wait until `route` may be sent.
+    fn acquire<'a>(&'a self, route: &'a Route) -> LimiterFuture<'a>;
+
+    /// Priority-aware variant of [`Self::acquire`]. Defaults to [`Self::acquire`].
+    fn acquire_with_priority<'a>(
+        &'a self,
+        route: &'a Route,
+        _priority: RequestPriority,
+    ) -> LimiterFuture<'a> {
+        self.acquire(route)
+    }
+
+    /// Update bucket state from response headers (including 429s).
+    fn record(&self, route: &Route, headers: &HeaderMap, status: StatusCode);
+
+    /// Return a permit taken by [`acquire`](Self::acquire) when the request failed
+    /// before headers.
+    fn release(&self, route: &Route);
+
+    /// Rate-limit buckets currently tracked, for metrics.
+    fn bucket_count(&self) -> Option<usize> {
+        None
+    }
+}
+
+/// No-op [`RateLimiter`] for serverless/edge isolates (default on `wasm32`)
+/// and tests that handle rate limits externally (e.g. via a proxy or Durable Object).
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoopRateLimiter;
+
+impl RateLimiter for NoopRateLimiter {
+    fn acquire<'a>(&'a self, _route: &'a Route) -> LimiterFuture<'a> {
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn record(&self, _route: &Route, _headers: &HeaderMap, _status: StatusCode) {}
+
+    fn release(&self, _route: &Route) {}
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use in_process::InProcessRateLimiter;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod in_process {
+    use super::{
+        BUCKET_TTL, Cow, DEFAULT_GLOBAL_RPS, DefaultHasher, Duration, Future, Hash, HashMap,
+        Hasher, HeaderMap, HttpError, Instant, Mutex, Notify, Pin, RateLimitScope, RateLimiter,
+        RequestPriority, Route, SHARDS, StatusCode, fmt, parse_secs,
+    };
 
 /// Default in-process limiter: per-route buckets, global 50 rps, global 429 lock.
 pub struct InProcessRateLimiter {
@@ -498,14 +574,6 @@ impl ParsedHeaders {
     }
 }
 
-pub(crate) fn parse_secs(raw: &str) -> Option<Duration> {
-    let v: f64 = raw.parse().ok()?;
-    if !v.is_finite() || v < 0.0 {
-        return None;
-    }
-    Some(Duration::from_secs_f64(v.min(86_400.0)))
-}
-
 fn shard_index(key: &RouteKey) -> usize {
     let mut hasher = DefaultHasher::new();
     key.hash(&mut hasher);
@@ -720,8 +788,18 @@ impl fmt::Debug for InProcessRateLimiter {
             .finish_non_exhaustive()
     }
 }
+} // mod in_process
+
+pub(crate) fn parse_secs(raw: &str) -> Option<Duration> {
+    let v: f64 = raw.parse().ok()?;
+    if !v.is_finite() || v < 0.0 {
+        return None;
+    }
+    Some(Duration::from_secs_f64(v.min(86_400.0)))
+}
 
 /// Sliding 10-minute window of invalid responses (401, 403, 429 except shared).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct InvalidRequestGuard {
     events: Mutex<VecDeque<Instant>>,
     warn_at: u32,
@@ -729,6 +807,7 @@ pub(crate) struct InvalidRequestGuard {
     warned: AtomicBool,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl InvalidRequestGuard {
     pub(crate) fn new(warn_at: u32, reject_at: u32) -> Self {
         Self {
@@ -788,6 +867,56 @@ impl InvalidRequestGuard {
                 "invalid Discord requests approaching the Cloudflare ban window"
             );
         }
+    }
+
+    pub(crate) fn is_invalid(status: StatusCode, headers: &HeaderMap) -> bool {
+        match status.as_u16() {
+            401 | 403 => true,
+            429 => {
+                let scope = headers
+                    .get("x-ratelimit-scope")
+                    .and_then(|v| v.to_str().ok());
+                scope != Some("shared")
+            }
+            _ => false,
+        }
+    }
+}
+
+/// Lightweight invalid-request counter on `wasm32` (no `Instant::now()`).
+#[cfg(target_arch = "wasm32")]
+pub(crate) struct InvalidRequestGuard {
+    count: AtomicU32,
+    reject_at: u32,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl InvalidRequestGuard {
+    pub(crate) fn new(_warn_at: u32, reject_at: u32) -> Self {
+        Self {
+            count: AtomicU32::new(0),
+            reject_at,
+        }
+    }
+
+    pub(crate) fn check(&self) -> Result<(), HttpError> {
+        let count = self.count.load(Ordering::Relaxed);
+        if count >= self.reject_at {
+            Err(HttpError::InvalidRequestLimit {
+                count,
+                threshold: self.reject_at,
+            })
+        } else {
+            Ok(())
+        }
+    }
+
+    pub(crate) fn window_count(&self) -> u32 {
+        self.count.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn record(&self) {
+        self.count.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn is_invalid(status: StatusCode, headers: &HeaderMap) -> bool {
