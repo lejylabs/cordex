@@ -457,7 +457,8 @@ impl Client {
         &self,
         application_id: Id<ApplicationMarker>,
         records: Vec<RoleConnectionMetadata>,
-    ) -> impl Future<Output = Result<Vec<RoleConnectionMetadata>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<RoleConnectionMetadata>, HttpError>> + crate::MaybeSend + 'static
+    {
         let client = self.clone();
         async move {
             if records.len() > 5 {

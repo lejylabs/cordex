@@ -39,7 +39,8 @@ pub struct RawResponse {
 /// Cloudflare Workers `fetch` adapters (`JsFuture`) can implement [`Transport`]
 /// without `unsafe` or wrapper hacks.
 #[cfg(not(target_arch = "wasm32"))]
-pub type TransportFuture<'a> = Pin<Box<dyn Future<Output = Result<RawResponse, HttpError>> + Send + 'a>>;
+pub type TransportFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<RawResponse, HttpError>> + Send + 'a>>;
 
 /// Future returned by [`Transport::send`] on `wasm32` (`!Send` JS futures supported).
 #[cfg(target_arch = "wasm32")]

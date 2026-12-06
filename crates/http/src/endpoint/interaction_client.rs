@@ -76,7 +76,8 @@ impl InteractionClient {
     /// All global commands.
     pub fn global_commands(
         &self,
-    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client.get_global_commands(self.application_id)
     }
 
@@ -84,7 +85,8 @@ impl InteractionClient {
     pub fn global_command(
         &self,
         command_id: Id<CommandMarker>,
-    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .get_global_command(self.application_id, command_id)
     }
@@ -93,7 +95,8 @@ impl InteractionClient {
     pub fn create_global_command(
         &self,
         command: impl CommandBody,
-    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .create_global_command(self.application_id, command)
     }
@@ -103,7 +106,8 @@ impl InteractionClient {
         &self,
         command_id: Id<CommandMarker>,
         command: impl CommandBody,
-    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .edit_global_command(self.application_id, command_id, command)
     }
@@ -121,7 +125,8 @@ impl InteractionClient {
     pub fn set_global_commands(
         &self,
         commands: impl IntoIterator<Item = impl CommandBody>,
-    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .bulk_overwrite_global_commands(self.application_id, commands)
     }
@@ -132,7 +137,8 @@ impl InteractionClient {
     pub fn guild_commands(
         &self,
         guild_id: Id<GuildMarker>,
-    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .get_guild_commands(self.application_id, guild_id)
     }
@@ -142,7 +148,8 @@ impl InteractionClient {
         &self,
         guild_id: Id<GuildMarker>,
         command_id: Id<CommandMarker>,
-    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .get_guild_command(self.application_id, guild_id, command_id)
     }
@@ -152,7 +159,8 @@ impl InteractionClient {
         &self,
         guild_id: Id<GuildMarker>,
         command: impl CommandBody,
-    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .create_guild_command(self.application_id, guild_id, command)
     }
@@ -163,7 +171,8 @@ impl InteractionClient {
         guild_id: Id<GuildMarker>,
         command_id: Id<CommandMarker>,
         command: impl CommandBody,
-    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<ApplicationCommand, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .edit_guild_command(self.application_id, guild_id, command_id, command)
     }
@@ -183,7 +192,8 @@ impl InteractionClient {
         &self,
         guild_id: Id<GuildMarker>,
         commands: impl IntoIterator<Item = impl CommandBody>,
-    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<ApplicationCommand>, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .bulk_overwrite_guild_commands(self.application_id, guild_id, commands)
     }
@@ -205,7 +215,8 @@ impl InteractionClient {
         &self,
         guild_id: Id<GuildMarker>,
         command_id: Id<CommandMarker>,
-    ) -> impl Future<Output = Result<GuildCommandPermissions, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<GuildCommandPermissions, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .get_command_permissions(self.application_id, guild_id, command_id)
     }
@@ -216,7 +227,8 @@ impl InteractionClient {
         guild_id: Id<GuildMarker>,
         command_id: Id<CommandMarker>,
         permissions: Vec<CommandPermission>,
-    ) -> impl Future<Output = Result<GuildCommandPermissions, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<GuildCommandPermissions, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .edit_command_permissions(self.application_id, guild_id, command_id, permissions)
     }
@@ -252,7 +264,8 @@ impl InteractionClient {
         interaction_id: Id<InteractionMarker>,
         token: &InteractionToken,
         response: &InteractionResponse,
-    ) -> impl Future<Output = Result<InteractionCallbackResponse, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<InteractionCallbackResponse, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .create_interaction_response_with_response(interaction_id, token, response)
     }
@@ -290,7 +303,9 @@ impl InteractionClient {
     // ---- application emojis --------------------------------------------------
 
     /// Emojis owned by the application.
-    pub fn emojis(&self) -> impl Future<Output = Result<Vec<Emoji>, HttpError>> + crate::MaybeSend + 'static {
+    pub fn emojis(
+        &self,
+    ) -> impl Future<Output = Result<Vec<Emoji>, HttpError>> + crate::MaybeSend + 'static {
         self.client.get_application_emojis(self.application_id)
     }
 
@@ -358,14 +373,17 @@ impl InteractionClient {
     }
 
     /// The application's SKUs.
-    pub fn skus(&self) -> impl Future<Output = Result<Vec<Sku>, HttpError>> + crate::MaybeSend + 'static {
+    pub fn skus(
+        &self,
+    ) -> impl Future<Output = Result<Vec<Sku>, HttpError>> + crate::MaybeSend + 'static {
         self.client.get_skus(self.application_id)
     }
 
     /// Linked-role metadata records.
     pub fn role_connection_metadata(
         &self,
-    ) -> impl Future<Output = Result<Vec<RoleConnectionMetadata>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<RoleConnectionMetadata>, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .get_role_connection_metadata(self.application_id)
     }
@@ -374,7 +392,8 @@ impl InteractionClient {
     pub fn set_role_connection_metadata(
         &self,
         records: Vec<RoleConnectionMetadata>,
-    ) -> impl Future<Output = Result<Vec<RoleConnectionMetadata>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<RoleConnectionMetadata>, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .update_role_connection_metadata(self.application_id, records)
     }
@@ -383,7 +402,8 @@ impl InteractionClient {
     pub fn activity_instance(
         &self,
         instance_id: &str,
-    ) -> impl Future<Output = Result<ActivityInstance, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<ActivityInstance, HttpError>> + crate::MaybeSend + 'static
+    {
         self.client
             .get_activity_instance(self.application_id, instance_id.to_owned())
     }

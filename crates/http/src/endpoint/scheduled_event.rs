@@ -116,8 +116,10 @@ macro_rules! scheduled_event_setters {
                 let n = description.chars().count();
                 if !(1..=1000).contains(&n) {
                     return Err(HttpError::validation(
-                        format!("scheduled event description is {n} characters; must be 1Ã¢â‚¬â€œ1000")
-                            .into_boxed_str(),
+                        format!(
+                            "scheduled event description is {n} characters; must be 1Ã¢â‚¬â€œ1000"
+                        )
+                        .into_boxed_str(),
                     ));
                 }
                 self.body.description = Some(description);

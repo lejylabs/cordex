@@ -179,615 +179,616 @@ mod in_process {
         RequestPriority, Route, SHARDS, StatusCode, fmt, parse_secs,
     };
 
-/// Default in-process limiter: per-route buckets, global 50 rps, global 429 lock.
-pub struct InProcessRateLimiter {
-    shards: Box<[Shard]>,
-    global_lock: GlobalLock,
-    global_rps: GlobalRps,
-    last_cleanup: Mutex<Instant>,
-}
-
-struct Shard {
-    inner: Mutex<ShardInner>,
-}
-
-struct ShardInner {
-    route_to_hash: HashMap<RouteKey, Box<str>>,
-    unknown: HashMap<RouteKey, std::sync::Arc<Bucket>>,
-    buckets: HashMap<BucketKey, std::sync::Arc<Bucket>>,
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct RouteKey {
-    method: http::Method,
-    template: Cow<'static, str>,
-    channel_id: Option<u64>,
-    guild_id: Option<u64>,
-    webhook_id: Option<u64>,
-    webhook_token: Option<Box<str>>,
-}
-
-impl RouteKey {
-    fn from_route(route: &Route) -> Self {
-        Self {
-            method: route.method.clone(),
-            template: route.template.clone(),
-            channel_id: route.major.channel_id,
-            guild_id: route.major.guild_id,
-            webhook_id: route.major.webhook_id,
-            webhook_token: route.major.webhook_token().map(Box::from),
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct BucketKey {
-    hash: Box<str>,
-    channel_id: Option<u64>,
-    guild_id: Option<u64>,
-    webhook_id: Option<u64>,
-    webhook_token: Option<Box<str>>,
-}
-
-impl BucketKey {
-    fn new(hash: Box<str>, key: &RouteKey) -> Self {
-        Self {
-            hash,
-            channel_id: key.channel_id,
-            guild_id: key.guild_id,
-            webhook_id: key.webhook_id,
-            webhook_token: key.webhook_token.clone(),
-        }
-    }
-}
-
-struct Bucket {
-    state: Mutex<BucketState>,
-    notify: Notify,
-}
-
-struct BucketState {
-    remaining: i64,
-    limit: i64,
-    reset_at: Instant,
-    window: Duration,
-    last_used: Instant,
-}
-
-impl Bucket {
-    fn probe() -> std::sync::Arc<Self> {
-        let now = Instant::now();
-        std::sync::Arc::new(Self {
-            state: Mutex::new(BucketState {
-                remaining: 1,
-                limit: 1,
-                // Far future: waiters sleep until `record` notifies.
-                reset_at: now + Duration::from_secs(3600),
-                window: Duration::from_secs(1),
-                last_used: now,
-            }),
-            notify: Notify::new(),
-        })
+    /// Default in-process limiter: per-route buckets, global 50 rps, global 429 lock.
+    pub struct InProcessRateLimiter {
+        shards: Box<[Shard]>,
+        global_lock: GlobalLock,
+        global_rps: GlobalRps,
+        last_cleanup: Mutex<Instant>,
     }
 
-    fn known() -> std::sync::Arc<Self> {
-        let now = Instant::now();
-        std::sync::Arc::new(Self {
-            state: Mutex::new(BucketState {
-                remaining: 1,
-                limit: 1,
-                reset_at: now,
-                window: Duration::from_secs(1),
-                last_used: now,
-            }),
-            notify: Notify::new(),
-        })
+    struct Shard {
+        inner: Mutex<ShardInner>,
     }
 
-    fn unused_since(&self, now: Instant) -> Duration {
-        now.saturating_duration_since(self.state.lock().last_used)
+    struct ShardInner {
+        route_to_hash: HashMap<RouteKey, Box<str>>,
+        unknown: HashMap<RouteKey, std::sync::Arc<Bucket>>,
+        buckets: HashMap<BucketKey, std::sync::Arc<Bucket>>,
     }
 
-    fn try_take(&self) -> Result<(), Duration> {
-        let now = Instant::now();
-        let mut st = self.state.lock();
-        st.last_used = now;
-        if now >= st.reset_at {
-            st.remaining = st.limit.max(0);
-            st.reset_at = now + st.window;
-        }
-        if st.remaining > 0 {
-            st.remaining -= 1;
-            Ok(())
-        } else {
-            Err(st
-                .reset_at
-                .saturating_duration_since(now)
-                .max(Duration::from_millis(1)))
+    #[derive(Clone, PartialEq, Eq, Hash)]
+    struct RouteKey {
+        method: http::Method,
+        template: Cow<'static, str>,
+        channel_id: Option<u64>,
+        guild_id: Option<u64>,
+        webhook_id: Option<u64>,
+        webhook_token: Option<Box<str>>,
+    }
+
+    impl RouteKey {
+        fn from_route(route: &Route) -> Self {
+            Self {
+                method: route.method.clone(),
+                template: route.template.clone(),
+                channel_id: route.major.channel_id,
+                guild_id: route.major.guild_id,
+                webhook_id: route.major.webhook_id,
+                webhook_token: route.major.webhook_token().map(Box::from),
+            }
         }
     }
 
-    fn apply(&self, headers: &ParsedHeaders) {
-        let now = Instant::now();
-        let mut st = self.state.lock();
-        st.last_used = now;
-        if headers.limit.is_none()
-            && headers.remaining.is_none()
-            && headers.reset_after.is_none()
-            && headers.retry_after.is_none()
-        {
-            // No rate limit information at all (some routes send none):
-            // the request is done, so let the next one through now instead
-            // of waiting for a reset that never comes (a probe bucket's
-            // `reset_at` is an hour away).
-            st.reset_at = now;
+    #[derive(Clone, PartialEq, Eq, Hash)]
+    struct BucketKey {
+        hash: Box<str>,
+        channel_id: Option<u64>,
+        guild_id: Option<u64>,
+        webhook_id: Option<u64>,
+        webhook_token: Option<Box<str>>,
+    }
+
+    impl BucketKey {
+        fn new(hash: Box<str>, key: &RouteKey) -> Self {
+            Self {
+                hash,
+                channel_id: key.channel_id,
+                guild_id: key.guild_id,
+                webhook_id: key.webhook_id,
+                webhook_token: key.webhook_token.clone(),
+            }
+        }
+    }
+
+    struct Bucket {
+        state: Mutex<BucketState>,
+        notify: Notify,
+    }
+
+    struct BucketState {
+        remaining: i64,
+        limit: i64,
+        reset_at: Instant,
+        window: Duration,
+        last_used: Instant,
+    }
+
+    impl Bucket {
+        fn probe() -> std::sync::Arc<Self> {
+            let now = Instant::now();
+            std::sync::Arc::new(Self {
+                state: Mutex::new(BucketState {
+                    remaining: 1,
+                    limit: 1,
+                    // Far future: waiters sleep until `record` notifies.
+                    reset_at: now + Duration::from_secs(3600),
+                    window: Duration::from_secs(1),
+                    last_used: now,
+                }),
+                notify: Notify::new(),
+            })
+        }
+
+        fn known() -> std::sync::Arc<Self> {
+            let now = Instant::now();
+            std::sync::Arc::new(Self {
+                state: Mutex::new(BucketState {
+                    remaining: 1,
+                    limit: 1,
+                    reset_at: now,
+                    window: Duration::from_secs(1),
+                    last_used: now,
+                }),
+                notify: Notify::new(),
+            })
+        }
+
+        fn unused_since(&self, now: Instant) -> Duration {
+            now.saturating_duration_since(self.state.lock().last_used)
+        }
+
+        fn try_take(&self) -> Result<(), Duration> {
+            let now = Instant::now();
+            let mut st = self.state.lock();
+            st.last_used = now;
+            if now >= st.reset_at {
+                st.remaining = st.limit.max(0);
+                st.reset_at = now + st.window;
+            }
+            if st.remaining > 0 {
+                st.remaining -= 1;
+                Ok(())
+            } else {
+                Err(st
+                    .reset_at
+                    .saturating_duration_since(now)
+                    .max(Duration::from_millis(1)))
+            }
+        }
+
+        fn apply(&self, headers: &ParsedHeaders) {
+            let now = Instant::now();
+            let mut st = self.state.lock();
+            st.last_used = now;
+            if headers.limit.is_none()
+                && headers.remaining.is_none()
+                && headers.reset_after.is_none()
+                && headers.retry_after.is_none()
+            {
+                // No rate limit information at all (some routes send none):
+                // the request is done, so let the next one through now instead
+                // of waiting for a reset that never comes (a probe bucket's
+                // `reset_at` is an hour away).
+                st.reset_at = now;
+                drop(st);
+                self.notify.notify_waiters();
+                return;
+            }
+            if let Some(limit) = headers.limit {
+                st.limit = i64::from(limit);
+            }
+            if let Some(remaining) = headers.remaining {
+                st.remaining = i64::from(remaining);
+            }
+            if let Some(reset_after) = headers.reset_after {
+                st.window = reset_after.max(Duration::from_millis(1));
+                st.reset_at = now + st.window;
+            } else if headers.retry_after.is_some() && st.remaining <= 0 {
+                let wait = headers.retry_after.unwrap_or(Duration::from_secs(1));
+                st.window = wait.max(Duration::from_millis(1));
+                st.reset_at = now + st.window;
+            }
             drop(st);
             self.notify.notify_waiters();
-            return;
         }
-        if let Some(limit) = headers.limit {
-            st.limit = i64::from(limit);
-        }
-        if let Some(remaining) = headers.remaining {
-            st.remaining = i64::from(remaining);
-        }
-        if let Some(reset_after) = headers.reset_after {
-            st.window = reset_after.max(Duration::from_millis(1));
-            st.reset_at = now + st.window;
-        } else if headers.retry_after.is_some() && st.remaining <= 0 {
-            let wait = headers.retry_after.unwrap_or(Duration::from_secs(1));
-            st.window = wait.max(Duration::from_millis(1));
-            st.reset_at = now + st.window;
-        }
-        drop(st);
-        self.notify.notify_waiters();
-    }
 
-    fn release_one(&self) {
-        let mut st = self.state.lock();
-        st.remaining += 1;
-        drop(st);
-        self.notify.notify_waiters();
-    }
-}
-
-struct GlobalLock {
-    until: Mutex<Option<Instant>>,
-    notify: Notify,
-}
-
-impl GlobalLock {
-    fn new() -> Self {
-        Self {
-            until: Mutex::new(None),
-            notify: Notify::new(),
+        fn release_one(&self) {
+            let mut st = self.state.lock();
+            st.remaining += 1;
+            drop(st);
+            self.notify.notify_waiters();
         }
     }
 
-    async fn wait(&self) {
-        loop {
-            let delay = {
-                let until = self.until.lock();
-                match *until {
-                    None => return,
-                    Some(t) => {
-                        let now = Instant::now();
-                        if now >= t {
-                            None
-                        } else {
-                            Some(t.saturating_duration_since(now))
+    struct GlobalLock {
+        until: Mutex<Option<Instant>>,
+        notify: Notify,
+    }
+
+    impl GlobalLock {
+        fn new() -> Self {
+            Self {
+                until: Mutex::new(None),
+                notify: Notify::new(),
+            }
+        }
+
+        async fn wait(&self) {
+            loop {
+                let delay = {
+                    let until = self.until.lock();
+                    match *until {
+                        None => return,
+                        Some(t) => {
+                            let now = Instant::now();
+                            if now >= t {
+                                None
+                            } else {
+                                Some(t.saturating_duration_since(now))
+                            }
+                        }
+                    }
+                };
+                match delay {
+                    None => {
+                        *self.until.lock() = None;
+                        return;
+                    }
+                    Some(d) => {
+                        let notified = self.notify.notified();
+                        tokio::select! {
+                            () = tokio::time::sleep(d) => {}
+                            () = notified => {}
                         }
                     }
                 }
+            }
+        }
+
+        fn set(&self, retry_after: Duration) {
+            let until = Instant::now() + retry_after;
+            {
+                let mut slot = self.until.lock();
+                match *slot {
+                    Some(existing) if existing >= until => {}
+                    _ => *slot = Some(until),
+                }
+            }
+            self.notify.notify_waiters();
+        }
+    }
+
+    /// Maximum consecutive higher-priority grants before a waiting lower-priority
+    /// request is allowed through (anti-starvation aging).
+    const AGING_BURST: u32 = 8;
+
+    struct GlobalRpsState {
+        tokens: f64,
+        last_refill: Instant,
+        waiters: [usize; 3],
+        high_streak: u32,
+    }
+
+    struct GlobalRpsWaiter<'a> {
+        rps: &'a GlobalRps,
+        idx: usize,
+    }
+
+    impl Drop for GlobalRpsWaiter<'_> {
+        fn drop(&mut self) {
+            let mut g = self.rps.state.lock();
+            g.waiters[self.idx] = g.waiters[self.idx].saturating_sub(1);
+        }
+    }
+
+    struct GlobalRps {
+        rate: f64,
+        state: Mutex<GlobalRpsState>,
+        notify: Notify,
+    }
+
+    impl GlobalRps {
+        fn new(per_sec: u32) -> Self {
+            let rate = f64::from(per_sec.max(1));
+            Self {
+                rate,
+                state: Mutex::new(GlobalRpsState {
+                    tokens: rate,
+                    last_refill: Instant::now(),
+                    waiters: [0; 3],
+                    high_streak: 0,
+                }),
+                notify: Notify::new(),
+            }
+        }
+
+        fn refill_locked(rate: f64, state: &mut GlobalRpsState) {
+            let now = Instant::now();
+            let elapsed = now
+                .saturating_duration_since(state.last_refill)
+                .as_secs_f64();
+            state.tokens = (state.tokens + elapsed * rate).min(rate);
+            state.last_refill = now;
+        }
+
+        fn can_take(state: &GlobalRpsState, priority: RequestPriority) -> bool {
+            match priority {
+                RequestPriority::Critical => {
+                    let lower_waiting = state.waiters[1] > 0 || state.waiters[2] > 0;
+                    !(lower_waiting && state.high_streak >= AGING_BURST)
+                }
+                RequestPriority::Normal => {
+                    if state.waiters[0] > 0 && state.high_streak < AGING_BURST {
+                        return false;
+                    }
+                    !(state.waiters[2] > 0 && state.high_streak >= AGING_BURST * 2)
+                }
+                RequestPriority::Background => {
+                    (state.waiters[0] == 0 && state.waiters[1] == 0)
+                        || state.high_streak >= AGING_BURST
+                }
+            }
+        }
+
+        async fn take(&self, priority: RequestPriority) {
+            let idx = priority.index();
+            {
+                self.state.lock().waiters[idx] += 1;
+            }
+            let _guard = GlobalRpsWaiter { rps: self, idx };
+
+            loop {
+                let wait = {
+                    let mut g = self.state.lock();
+                    Self::refill_locked(self.rate, &mut g);
+                    if g.tokens >= 1.0 && Self::can_take(&g, priority) {
+                        g.tokens -= 1.0;
+                        let lower_waiting = match priority {
+                            RequestPriority::Critical => g.waiters[1] > 0 || g.waiters[2] > 0,
+                            RequestPriority::Normal => g.waiters[2] > 0,
+                            RequestPriority::Background => false,
+                        };
+                        if lower_waiting {
+                            g.high_streak = g.high_streak.saturating_add(1);
+                        } else {
+                            g.high_streak = 0;
+                        }
+                        None
+                    } else if g.tokens >= 1.0 {
+                        // A different priority should go first; wake it and wait briefly.
+                        drop(g);
+                        self.notify.notify_waiters();
+                        Some(Duration::from_millis(1))
+                    } else {
+                        let need = (1.0 - g.tokens) / self.rate;
+                        Some(Duration::from_secs_f64(need.max(0.001)))
+                    }
+                };
+                match wait {
+                    None => return,
+                    Some(d) => {
+                        let notified = self.notify.notified();
+                        tokio::select! {
+                            () = tokio::time::sleep(d) => {}
+                            () = notified => {}
+                        }
+                    }
+                }
+            }
+        }
+
+        fn give_back(&self) {
+            let mut g = self.state.lock();
+            Self::refill_locked(self.rate, &mut g);
+            g.tokens = (g.tokens + 1.0).min(self.rate);
+            drop(g);
+            self.notify.notify_waiters();
+        }
+    }
+
+    struct ParsedHeaders {
+        limit: Option<u32>,
+        remaining: Option<u32>,
+        reset_after: Option<Duration>,
+        retry_after: Option<Duration>,
+        bucket: Option<Box<str>>,
+        global: bool,
+        scope: Option<RateLimitScope>,
+    }
+
+    impl ParsedHeaders {
+        fn from_headers(headers: &HeaderMap, status: StatusCode) -> Self {
+            let header_str = |name: &str| {
+                headers
+                    .get(name)
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::trim)
             };
-            match delay {
-                None => {
-                    *self.until.lock() = None;
+            let parse_u32 = |name: &str| header_str(name).and_then(|s| s.parse().ok());
+            let parse_dur = |name: &str| header_str(name).and_then(parse_secs);
+
+            let global = header_str("x-ratelimit-global")
+                .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+                || (status.as_u16() == 429
+                    && header_str("x-ratelimit-scope").is_some_and(|s| s == "global"));
+
+            Self {
+                limit: parse_u32("x-ratelimit-limit"),
+                remaining: parse_u32("x-ratelimit-remaining"),
+                reset_after: parse_dur("x-ratelimit-reset-after"),
+                retry_after: parse_dur("retry-after"),
+                bucket: header_str("x-ratelimit-bucket").map(Box::from),
+                global,
+                scope: header_str("x-ratelimit-scope").map(RateLimitScope::parse),
+            }
+        }
+    }
+
+    fn shard_index(key: &RouteKey) -> usize {
+        let mut hasher = DefaultHasher::new();
+        key.hash(&mut hasher);
+        // Remainder is in `0..SHARDS`, so it always fits in `usize`.
+        #[allow(clippy::cast_possible_truncation)]
+        {
+            hasher.finish() as usize % SHARDS
+        }
+    }
+
+    impl InProcessRateLimiter {
+        /// 50 requests/second global default.
+        #[must_use]
+        pub fn new() -> Self {
+            Self::with_global_rps(DEFAULT_GLOBAL_RPS)
+        }
+
+        /// Global token bucket at `per_sec` (interaction routes skip it).
+        #[must_use]
+        pub fn with_global_rps(per_sec: u32) -> Self {
+            let now = Instant::now();
+            let shards = (0..SHARDS)
+                .map(|_| Shard {
+                    inner: Mutex::new(ShardInner {
+                        route_to_hash: HashMap::new(),
+                        unknown: HashMap::new(),
+                        buckets: HashMap::new(),
+                    }),
+                })
+                .collect();
+            Self {
+                shards,
+                global_lock: GlobalLock::new(),
+                global_rps: GlobalRps::new(per_sec),
+                last_cleanup: Mutex::new(now),
+            }
+        }
+
+        fn shard(&self, key: &RouteKey) -> &Shard {
+            &self.shards[shard_index(key)]
+        }
+
+        fn maybe_cleanup_all(&self) {
+            let now = Instant::now();
+            {
+                let mut last = self.last_cleanup.lock();
+                if now.saturating_duration_since(*last) < BUCKET_TTL {
                     return;
                 }
-                Some(d) => {
-                    let notified = self.notify.notified();
-                    tokio::select! {
-                        () = tokio::time::sleep(d) => {}
-                        () = notified => {}
+                *last = now;
+            }
+            for shard in &self.shards {
+                let mut inner = shard.inner.lock();
+                inner
+                    .unknown
+                    .retain(|_, b| b.unused_since(now) < BUCKET_TTL);
+                inner
+                    .buckets
+                    .retain(|_, b| b.unused_since(now) < BUCKET_TTL);
+                let live: std::collections::HashSet<BucketKey> =
+                    inner.buckets.keys().cloned().collect();
+                inner
+                    .route_to_hash
+                    .retain(|key, hash| live.contains(&BucketKey::new(hash.clone(), key)));
+            }
+        }
+
+        fn bucket_for(&self, key: &RouteKey) -> std::sync::Arc<Bucket> {
+            self.maybe_cleanup_all();
+            let shard = self.shard(key);
+            let mut inner = shard.inner.lock();
+            if let Some(hash) = inner.route_to_hash.get(key) {
+                let bkey = BucketKey::new(hash.clone(), key);
+                inner
+                    .buckets
+                    .entry(bkey)
+                    .or_insert_with(Bucket::known)
+                    .clone()
+            } else {
+                inner
+                    .unknown
+                    .entry(key.clone())
+                    .or_insert_with(Bucket::probe)
+                    .clone()
+            }
+        }
+
+        async fn acquire_inner(
+            &self,
+            route: &Route,
+            priority: RequestPriority,
+        ) -> Result<(), HttpError> {
+            let key = RouteKey::from_route(route);
+            self.global_lock.wait().await;
+            if !route.global_exempt {
+                self.global_rps.take(priority).await;
+            }
+            loop {
+                let bucket = self.bucket_for(&key);
+                let notified = bucket.notify.notified();
+                match bucket.try_take() {
+                    Ok(()) => return Ok(()),
+                    Err(wait) => {
+                        tokio::select! {
+                            () = tokio::time::sleep(wait) => {}
+                            () = notified => {}
+                        }
                     }
                 }
             }
         }
-    }
 
-    fn set(&self, retry_after: Duration) {
-        let until = Instant::now() + retry_after;
-        {
-            let mut slot = self.until.lock();
-            match *slot {
-                Some(existing) if existing >= until => {}
-                _ => *slot = Some(until),
+        fn record_inner(&self, route: &Route, headers: &HeaderMap, status: StatusCode) {
+            let parsed = ParsedHeaders::from_headers(headers, status);
+            if parsed.global || matches!(parsed.scope, Some(RateLimitScope::Global)) {
+                let wait = parsed
+                    .retry_after
+                    .or(parsed.reset_after)
+                    .unwrap_or(Duration::from_secs(1));
+                self.global_lock.set(wait);
             }
-        }
-        self.notify.notify_waiters();
-    }
-}
 
-/// Maximum consecutive higher-priority grants before a waiting lower-priority
-/// request is allowed through (anti-starvation aging).
-const AGING_BURST: u32 = 8;
-
-struct GlobalRpsState {
-    tokens: f64,
-    last_refill: Instant,
-    waiters: [usize; 3],
-    high_streak: u32,
-}
-
-struct GlobalRpsWaiter<'a> {
-    rps: &'a GlobalRps,
-    idx: usize,
-}
-
-impl Drop for GlobalRpsWaiter<'_> {
-    fn drop(&mut self) {
-        let mut g = self.rps.state.lock();
-        g.waiters[self.idx] = g.waiters[self.idx].saturating_sub(1);
-    }
-}
-
-struct GlobalRps {
-    rate: f64,
-    state: Mutex<GlobalRpsState>,
-    notify: Notify,
-}
-
-impl GlobalRps {
-    fn new(per_sec: u32) -> Self {
-        let rate = f64::from(per_sec.max(1));
-        Self {
-            rate,
-            state: Mutex::new(GlobalRpsState {
-                tokens: rate,
-                last_refill: Instant::now(),
-                waiters: [0; 3],
-                high_streak: 0,
-            }),
-            notify: Notify::new(),
-        }
-    }
-
-    fn refill_locked(rate: f64, state: &mut GlobalRpsState) {
-        let now = Instant::now();
-        let elapsed = now
-            .saturating_duration_since(state.last_refill)
-            .as_secs_f64();
-        state.tokens = (state.tokens + elapsed * rate).min(rate);
-        state.last_refill = now;
-    }
-
-    fn can_take(state: &GlobalRpsState, priority: RequestPriority) -> bool {
-        match priority {
-            RequestPriority::Critical => {
-                let lower_waiting = state.waiters[1] > 0 || state.waiters[2] > 0;
-                !(lower_waiting && state.high_streak >= AGING_BURST)
-            }
-            RequestPriority::Normal => {
-                if state.waiters[0] > 0 && state.high_streak < AGING_BURST {
-                    return false;
-                }
-                !(state.waiters[2] > 0 && state.high_streak >= AGING_BURST * 2)
-            }
-            RequestPriority::Background => {
-                (state.waiters[0] == 0 && state.waiters[1] == 0) || state.high_streak >= AGING_BURST
-            }
-        }
-    }
-
-    async fn take(&self, priority: RequestPriority) {
-        let idx = priority.index();
-        {
-            self.state.lock().waiters[idx] += 1;
-        }
-        let _guard = GlobalRpsWaiter { rps: self, idx };
-
-        loop {
-            let wait = {
-                let mut g = self.state.lock();
-                Self::refill_locked(self.rate, &mut g);
-                if g.tokens >= 1.0 && Self::can_take(&g, priority) {
-                    g.tokens -= 1.0;
-                    let lower_waiting = match priority {
-                        RequestPriority::Critical => g.waiters[1] > 0 || g.waiters[2] > 0,
-                        RequestPriority::Normal => g.waiters[2] > 0,
-                        RequestPriority::Background => false,
-                    };
-                    if lower_waiting {
-                        g.high_streak = g.high_streak.saturating_add(1);
-                    } else {
-                        g.high_streak = 0;
-                    }
-                    None
-                } else if g.tokens >= 1.0 {
-                    // A different priority should go first; wake it and wait briefly.
-                    drop(g);
-                    self.notify.notify_waiters();
-                    Some(Duration::from_millis(1))
-                } else {
-                    let need = (1.0 - g.tokens) / self.rate;
-                    Some(Duration::from_secs_f64(need.max(0.001)))
-                }
+            let key = RouteKey::from_route(route);
+            let bucket = if let Some(hash) = parsed.bucket.clone() {
+                let shard = self.shard(&key);
+                let mut inner = shard.inner.lock();
+                inner.route_to_hash.insert(key.clone(), hash.clone());
+                inner.unknown.remove(&key);
+                let bkey = BucketKey::new(hash, &key);
+                inner
+                    .buckets
+                    .entry(bkey)
+                    .or_insert_with(Bucket::known)
+                    .clone()
+            } else {
+                self.bucket_for(&key)
             };
-            match wait {
-                None => return,
-                Some(d) => {
-                    let notified = self.notify.notified();
-                    tokio::select! {
-                        () = tokio::time::sleep(d) => {}
-                        () = notified => {}
-                    }
-                }
+            bucket.apply(&parsed);
+        }
+
+        fn release_inner(&self, route: &Route) {
+            if !route.global_exempt {
+                self.global_rps.give_back();
             }
-        }
-    }
-
-    fn give_back(&self) {
-        let mut g = self.state.lock();
-        Self::refill_locked(self.rate, &mut g);
-        g.tokens = (g.tokens + 1.0).min(self.rate);
-        drop(g);
-        self.notify.notify_waiters();
-    }
-}
-
-struct ParsedHeaders {
-    limit: Option<u32>,
-    remaining: Option<u32>,
-    reset_after: Option<Duration>,
-    retry_after: Option<Duration>,
-    bucket: Option<Box<str>>,
-    global: bool,
-    scope: Option<RateLimitScope>,
-}
-
-impl ParsedHeaders {
-    fn from_headers(headers: &HeaderMap, status: StatusCode) -> Self {
-        let header_str = |name: &str| {
-            headers
-                .get(name)
-                .and_then(|v| v.to_str().ok())
-                .map(str::trim)
-        };
-        let parse_u32 = |name: &str| header_str(name).and_then(|s| s.parse().ok());
-        let parse_dur = |name: &str| header_str(name).and_then(parse_secs);
-
-        let global = header_str("x-ratelimit-global")
-            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
-            || (status.as_u16() == 429
-                && header_str("x-ratelimit-scope").is_some_and(|s| s == "global"));
-
-        Self {
-            limit: parse_u32("x-ratelimit-limit"),
-            remaining: parse_u32("x-ratelimit-remaining"),
-            reset_after: parse_dur("x-ratelimit-reset-after"),
-            retry_after: parse_dur("retry-after"),
-            bucket: header_str("x-ratelimit-bucket").map(Box::from),
-            global,
-            scope: header_str("x-ratelimit-scope").map(RateLimitScope::parse),
-        }
-    }
-}
-
-fn shard_index(key: &RouteKey) -> usize {
-    let mut hasher = DefaultHasher::new();
-    key.hash(&mut hasher);
-    // Remainder is in `0..SHARDS`, so it always fits in `usize`.
-    #[allow(clippy::cast_possible_truncation)]
-    {
-        hasher.finish() as usize % SHARDS
-    }
-}
-
-impl InProcessRateLimiter {
-    /// 50 requests/second global default.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::with_global_rps(DEFAULT_GLOBAL_RPS)
-    }
-
-    /// Global token bucket at `per_sec` (interaction routes skip it).
-    #[must_use]
-    pub fn with_global_rps(per_sec: u32) -> Self {
-        let now = Instant::now();
-        let shards = (0..SHARDS)
-            .map(|_| Shard {
-                inner: Mutex::new(ShardInner {
-                    route_to_hash: HashMap::new(),
-                    unknown: HashMap::new(),
-                    buckets: HashMap::new(),
-                }),
-            })
-            .collect();
-        Self {
-            shards,
-            global_lock: GlobalLock::new(),
-            global_rps: GlobalRps::new(per_sec),
-            last_cleanup: Mutex::new(now),
-        }
-    }
-
-    fn shard(&self, key: &RouteKey) -> &Shard {
-        &self.shards[shard_index(key)]
-    }
-
-    fn maybe_cleanup_all(&self) {
-        let now = Instant::now();
-        {
-            let mut last = self.last_cleanup.lock();
-            if now.saturating_duration_since(*last) < BUCKET_TTL {
-                return;
-            }
-            *last = now;
-        }
-        for shard in &self.shards {
-            let mut inner = shard.inner.lock();
-            inner
-                .unknown
-                .retain(|_, b| b.unused_since(now) < BUCKET_TTL);
-            inner
-                .buckets
-                .retain(|_, b| b.unused_since(now) < BUCKET_TTL);
-            let live: std::collections::HashSet<BucketKey> =
-                inner.buckets.keys().cloned().collect();
-            inner
-                .route_to_hash
-                .retain(|key, hash| live.contains(&BucketKey::new(hash.clone(), key)));
-        }
-    }
-
-    fn bucket_for(&self, key: &RouteKey) -> std::sync::Arc<Bucket> {
-        self.maybe_cleanup_all();
-        let shard = self.shard(key);
-        let mut inner = shard.inner.lock();
-        if let Some(hash) = inner.route_to_hash.get(key) {
-            let bkey = BucketKey::new(hash.clone(), key);
-            inner
-                .buckets
-                .entry(bkey)
-                .or_insert_with(Bucket::known)
-                .clone()
-        } else {
-            inner
-                .unknown
-                .entry(key.clone())
-                .or_insert_with(Bucket::probe)
-                .clone()
-        }
-    }
-
-    async fn acquire_inner(
-        &self,
-        route: &Route,
-        priority: RequestPriority,
-    ) -> Result<(), HttpError> {
-        let key = RouteKey::from_route(route);
-        self.global_lock.wait().await;
-        if !route.global_exempt {
-            self.global_rps.take(priority).await;
-        }
-        loop {
-            let bucket = self.bucket_for(&key);
-            let notified = bucket.notify.notified();
-            match bucket.try_take() {
-                Ok(()) => return Ok(()),
-                Err(wait) => {
-                    tokio::select! {
-                        () = tokio::time::sleep(wait) => {}
-                        () = notified => {}
-                    }
-                }
-            }
-        }
-    }
-
-    fn record_inner(&self, route: &Route, headers: &HeaderMap, status: StatusCode) {
-        let parsed = ParsedHeaders::from_headers(headers, status);
-        if parsed.global || matches!(parsed.scope, Some(RateLimitScope::Global)) {
-            let wait = parsed
-                .retry_after
-                .or(parsed.reset_after)
-                .unwrap_or(Duration::from_secs(1));
-            self.global_lock.set(wait);
+            let key = RouteKey::from_route(route);
+            self.bucket_for(&key).release_one();
         }
 
-        let key = RouteKey::from_route(route);
-        let bucket = if let Some(hash) = parsed.bucket.clone() {
-            let shard = self.shard(&key);
-            let mut inner = shard.inner.lock();
-            inner.route_to_hash.insert(key.clone(), hash.clone());
-            inner.unknown.remove(&key);
-            let bkey = BucketKey::new(hash, &key);
-            inner
-                .buckets
-                .entry(bkey)
-                .or_insert_with(Bucket::known)
-                .clone()
-        } else {
-            self.bucket_for(&key)
-        };
-        bucket.apply(&parsed);
-    }
-
-    fn release_inner(&self, route: &Route) {
-        if !route.global_exempt {
-            self.global_rps.give_back();
-        }
-        let key = RouteKey::from_route(route);
-        self.bucket_for(&key).release_one();
-    }
-
-    #[cfg(test)]
-    pub(crate) fn known_bucket_count(&self) -> usize {
-        self.shards
-            .iter()
-            .map(|s| s.inner.lock().buckets.len())
-            .sum()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn unknown_bucket_count(&self) -> usize {
-        self.shards
-            .iter()
-            .map(|s| s.inner.lock().unknown.len())
-            .sum()
-    }
-}
-
-impl Default for InProcessRateLimiter {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl RateLimiter for InProcessRateLimiter {
-    fn acquire<'a>(
-        &'a self,
-        route: &'a Route,
-    ) -> Pin<Box<dyn Future<Output = Result<(), HttpError>> + Send + 'a>> {
-        Box::pin(self.acquire_inner(route, RequestPriority::Normal))
-    }
-
-    fn acquire_with_priority<'a>(
-        &'a self,
-        route: &'a Route,
-        priority: RequestPriority,
-    ) -> Pin<Box<dyn Future<Output = Result<(), HttpError>> + Send + 'a>> {
-        Box::pin(self.acquire_inner(route, priority))
-    }
-
-    fn record(&self, route: &Route, headers: &HeaderMap, status: StatusCode) {
-        self.record_inner(route, headers, status);
-    }
-
-    fn release(&self, route: &Route) {
-        self.release_inner(route);
-    }
-
-    fn bucket_count(&self) -> Option<usize> {
-        Some(
+        #[cfg(test)]
+        pub(crate) fn known_bucket_count(&self) -> usize {
             self.shards
                 .iter()
-                .map(|s| {
-                    let inner = s.inner.lock();
-                    inner.buckets.len() + inner.unknown.len()
-                })
-                .sum(),
-        )
-    }
-}
+                .map(|s| s.inner.lock().buckets.len())
+                .sum()
+        }
 
-impl fmt::Debug for InProcessRateLimiter {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("InProcessRateLimiter")
-            .finish_non_exhaustive()
+        #[cfg(test)]
+        pub(crate) fn unknown_bucket_count(&self) -> usize {
+            self.shards
+                .iter()
+                .map(|s| s.inner.lock().unknown.len())
+                .sum()
+        }
     }
-}
+
+    impl Default for InProcessRateLimiter {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    impl RateLimiter for InProcessRateLimiter {
+        fn acquire<'a>(
+            &'a self,
+            route: &'a Route,
+        ) -> Pin<Box<dyn Future<Output = Result<(), HttpError>> + Send + 'a>> {
+            Box::pin(self.acquire_inner(route, RequestPriority::Normal))
+        }
+
+        fn acquire_with_priority<'a>(
+            &'a self,
+            route: &'a Route,
+            priority: RequestPriority,
+        ) -> Pin<Box<dyn Future<Output = Result<(), HttpError>> + Send + 'a>> {
+            Box::pin(self.acquire_inner(route, priority))
+        }
+
+        fn record(&self, route: &Route, headers: &HeaderMap, status: StatusCode) {
+            self.record_inner(route, headers, status);
+        }
+
+        fn release(&self, route: &Route) {
+            self.release_inner(route);
+        }
+
+        fn bucket_count(&self) -> Option<usize> {
+            Some(
+                self.shards
+                    .iter()
+                    .map(|s| {
+                        let inner = s.inner.lock();
+                        inner.buckets.len() + inner.unknown.len()
+                    })
+                    .sum(),
+            )
+        }
+    }
+
+    impl fmt::Debug for InProcessRateLimiter {
+        fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.debug_struct("InProcessRateLimiter")
+                .finish_non_exhaustive()
+        }
+    }
 } // mod in_process
 
 pub(crate) fn parse_secs(raw: &str) -> Option<Duration> {

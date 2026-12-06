@@ -232,7 +232,8 @@ impl Client {
     /// `GET /sticker-packs`: Discord's standard sticker packs.
     pub fn get_sticker_packs(
         &self,
-    ) -> impl Future<Output = Result<Vec<StickerPack>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<StickerPack>, HttpError>> + crate::MaybeSend + 'static
+    {
         let client = self.clone();
         async move {
             let list: StickerPacks = client
@@ -349,7 +350,8 @@ impl Client {
     pub fn get_guild_soundboard_sounds(
         &self,
         guild_id: Id<GuildMarker>,
-    ) -> impl Future<Output = Result<Vec<SoundboardSound>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<SoundboardSound>, HttpError>> + crate::MaybeSend + 'static
+    {
         let client = self.clone();
         async move {
             let list: Items<SoundboardSound> = client

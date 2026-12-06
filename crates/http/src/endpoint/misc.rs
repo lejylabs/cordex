@@ -383,7 +383,8 @@ impl Client {
     pub fn get_invite_target_users(
         &self,
         invite_code: &str,
-    ) -> impl Future<Output = Result<Vec<Id<UserMarker>>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<Id<UserMarker>>, HttpError>> + crate::MaybeSend + 'static
+    {
         let client = self.clone();
         let route = Route::raw(
             "/invites/{invite_code}/target-users",

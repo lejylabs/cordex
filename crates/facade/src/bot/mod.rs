@@ -1506,8 +1506,7 @@ impl OfflineBot {
             return Some(cordex_model::interaction::InteractionResponse::pong());
         }
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let handle =
-            InteractionHandle::with_http_sink(self.shared.http.clone(), &interaction, tx);
+        let handle = InteractionHandle::with_http_sink(self.shared.http.clone(), &interaction, tx);
         route_interaction_with_handle(self.context(), Box::new(interaction), handle);
         tokio::time::timeout(timeout, rx)
             .await

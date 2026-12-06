@@ -837,8 +837,9 @@ impl crate::client::Client {
         user_id: cordex_model::id::Id<cordex_model::id::marker::UserMarker>,
         access_token: impl Into<String>,
         nick: Option<&str>,
-    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + crate::MaybeSend + 'static
-    {
+    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>>
+    + crate::MaybeSend
+    + 'static {
         let client = self.clone();
         let body = serde_json::json!({ "access_token": access_token.into(), "nick": nick });
         async move {
@@ -859,8 +860,9 @@ impl crate::client::Client {
         &self,
         channel_id: cordex_model::id::Id<cordex_model::id::marker::ChannelMarker>,
         status: Option<String>,
-    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + crate::MaybeSend + 'static
-    {
+    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>>
+    + crate::MaybeSend
+    + 'static {
         let client = self.clone();
         async move {
             if status.as_ref().is_some_and(|s| s.chars().count() > 500) {
@@ -945,7 +947,9 @@ mod tests {
             default_thread_rate_limit_per_user: Some(15),
             default_auto_archive_duration: Some(AutoArchiveDuration::ThreeDays),
             available_tags: Some(vec![
-                ForumTagInput::new("bug").moderated(true).emoji_name("Ã°Å¸Ââ€º"),
+                ForumTagInput::new("bug")
+                    .moderated(true)
+                    .emoji_name("Ã°Å¸Ââ€º"),
                 ForumTagInput::new("help").id(tag_id),
             ]),
             rtc_region: Some(None),
@@ -989,7 +993,10 @@ mod tests {
         let create_json = serde_json::to_value(&create).unwrap();
         assert_eq!(create_json["type"], serde_json::json!(15));
         assert_eq!(create_json["flags"], serde_json::json!(16));
-        assert_eq!(create_json["default_reaction_emoji"]["emoji_name"], "Ã°Å¸â€˜Â");
+        assert_eq!(
+            create_json["default_reaction_emoji"]["emoji_name"],
+            "Ã°Å¸â€˜Â"
+        );
         assert_eq!(create_json["available_tags"][0]["name"], "question");
     }
 }

@@ -168,7 +168,8 @@ impl Client {
         &self,
         lobby_id: Id<LobbyMarker>,
         members: Vec<LobbyMemberWrite>,
-    ) -> impl Future<Output = Result<Vec<LobbyMember>, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<Vec<LobbyMember>, HttpError>> + crate::MaybeSend + 'static
+    {
         let client = self.clone();
         async move {
             if members.is_empty() || members.len() > LOBBY_MEMBERS_PER_REQUEST {

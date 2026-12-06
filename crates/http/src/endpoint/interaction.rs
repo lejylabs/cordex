@@ -52,7 +52,8 @@ impl Client {
         interaction_id: Id<InteractionMarker>,
         token: &InteractionToken,
         response: &InteractionResponse,
-    ) -> impl Future<Output = Result<InteractionCallbackResponse, HttpError>> + crate::MaybeSend + 'static {
+    ) -> impl Future<Output = Result<InteractionCallbackResponse, HttpError>> + crate::MaybeSend + 'static
+    {
         let client = self.clone();
         let token = token.expose().to_owned();
         let mut response = response.clone();

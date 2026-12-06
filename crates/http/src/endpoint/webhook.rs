@@ -658,8 +658,9 @@ impl Client {
         webhook_id: Id<WebhookMarker>,
         token: &cordex_model::token::WebhookToken,
         body: serde_json::Value,
-    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + crate::MaybeSend + 'static
-    {
+    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>>
+    + crate::MaybeSend
+    + 'static {
         self.execute_compat(
             webhook_id,
             token,
@@ -675,8 +676,9 @@ impl Client {
         webhook_id: Id<WebhookMarker>,
         token: &cordex_model::token::WebhookToken,
         body: serde_json::Value,
-    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + crate::MaybeSend + 'static
-    {
+    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>>
+    + crate::MaybeSend
+    + 'static {
         self.execute_compat(
             webhook_id,
             token,
@@ -691,8 +693,9 @@ impl Client {
         token: &cordex_model::token::WebhookToken,
         template: &'static str,
         body: serde_json::Value,
-    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>> + crate::MaybeSend + 'static
-    {
+    ) -> impl std::future::Future<Output = Result<(), crate::error::HttpError>>
+    + crate::MaybeSend
+    + 'static {
         let client = self.clone();
         let route = Route::raw(template, (webhook_id, token.expose().to_owned()));
         async move { client.post(route).json(&body)?.send_empty().await }

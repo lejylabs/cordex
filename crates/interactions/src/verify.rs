@@ -116,10 +116,12 @@ pub fn verify_and_parse(
             return Err(InteractionError::BadSignature);
         }
     }
-    let text = std::str::from_utf8(body)
-        .map_err(|e| InteractionError::InvalidResponse(format!("invalid UTF-8 body: {e}").into()))?;
-    let interaction: Interaction = serde_json::from_str(text)
-        .map_err(|e| InteractionError::InvalidResponse(format!("invalid interaction JSON: {e}").into()))?;
+    let text = std::str::from_utf8(body).map_err(|e| {
+        InteractionError::InvalidResponse(format!("invalid UTF-8 body: {e}").into())
+    })?;
+    let interaction: Interaction = serde_json::from_str(text).map_err(|e| {
+        InteractionError::InvalidResponse(format!("invalid interaction JSON: {e}").into())
+    })?;
     if interaction.kind == InteractionType::Ping {
         Ok(VerifiedPayload::Ping(Box::new(InteractionResponse::pong())))
     } else {
@@ -208,7 +210,8 @@ pub(crate) mod tests {
         let ts = "1700000000";
 
         let ping_sig = sign(ts, ping);
-        let parsed = verify_and_parse(&key, &ping_sig, ts, ping, Some(1_700_000_010), None).unwrap();
+        let parsed =
+            verify_and_parse(&key, &ping_sig, ts, ping, Some(1_700_000_010), None).unwrap();
         assert!(matches!(parsed, VerifiedPayload::Ping(_)));
 
         // Stale timestamp (> 5 min) rejected.

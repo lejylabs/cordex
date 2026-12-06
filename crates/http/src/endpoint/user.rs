@@ -28,7 +28,9 @@ impl Client {
     }
 
     /// `GET /users/@me`.
-    pub fn current_user(&self) -> impl Future<Output = Result<User, HttpError>> + crate::MaybeSend + 'static {
+    pub fn current_user(
+        &self,
+    ) -> impl Future<Output = Result<User, HttpError>> + crate::MaybeSend + 'static {
         let client = self.clone();
         async move { client.get(Route::new("/users/@me")).send_json().await }
     }
