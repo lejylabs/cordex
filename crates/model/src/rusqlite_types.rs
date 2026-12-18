@@ -9,7 +9,7 @@
 //! - Enums ([`ChannelType`], [`InteractionType`], [`PremiumTier`], [`AutoModerationActionType`])
 //!   ↔ `INTEGER` (`0..=255` validated on decode)
 
-use rusqlite::types::{FromSql, FromSqlError, FromSqlResult, ToSql, ToSqlOutput, ValueRef};
+use rusqlite::types::{Assign, FromSql, FromSqlError, FromSqlResult, ToSql, ValueRef};
 
 use crate::auto_moderation::AutoModerationActionType;
 use crate::channel::{ChannelFlags, ChannelType};
@@ -25,10 +25,8 @@ use crate::timestamp::Timestamp;
 use crate::user::UserFlags;
 
 impl<T> ToSql for Id<T> {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(i64::from_ne_bytes(
-            self.get().to_ne_bytes(),
-        )))
+    fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+        i64::from_ne_bytes(self.get().to_ne_bytes()).to_sql(a)
     }
 }
 
@@ -44,10 +42,8 @@ macro_rules! impl_sqlite_bitflags {
     ($($ty:ty),+ $(,)?) => {
         $(
             impl ToSql for $ty {
-                fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-                    Ok(ToSqlOutput::from(i64::from_ne_bytes(
-                        self.bits().to_ne_bytes(),
-                    )))
+                fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+                    i64::from_ne_bytes(self.bits().to_ne_bytes()).to_sql(a)
                 }
             }
 
@@ -78,8 +74,8 @@ macro_rules! impl_sqlite_u8_enum {
     ($($ty:ty),+ $(,)?) => {
         $(
             impl ToSql for $ty {
-                fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-                    Ok(ToSqlOutput::from(i64::from(u8::from(*self))))
+                fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+                    i64::from(u8::from(*self)).to_sql(a)
                 }
             }
 
@@ -106,8 +102,8 @@ impl_sqlite_u8_enum!(
 );
 
 impl ToSql for Timestamp {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.as_micros()))
+    fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+        self.as_micros().to_sql(a)
     }
 }
 
@@ -118,8 +114,8 @@ impl FromSql for Timestamp {
 }
 
 impl ToSql for ImageHash {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.to_string()))
+    fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+        self.to_string().to_sql(a)
     }
 }
 
@@ -130,8 +126,8 @@ impl FromSql for ImageHash {
 }
 
 impl ToSql for Locale {
-    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
-        Ok(ToSqlOutput::from(self.as_str()))
+    fn to_sql(&self, a: Assign<'_>) -> rusqlite::Result<()> {
+        self.as_str().to_sql(a)
     }
 }
 

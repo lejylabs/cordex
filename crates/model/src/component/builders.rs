@@ -13,11 +13,12 @@
 //! ```
 
 use super::{
-    ActionRow, Button, ButtonStyle, Checkbox, CheckboxGroup, ChoiceOption, Component, Container,
-    FileComponent, FileUpload, Label, MediaGallery, MediaGalleryItem, RadioGroup, Section,
-    SelectDefaultValue, SelectDefaultValueType, SelectMenu, SelectOption, Separator,
-    SeparatorSpacing, StringSelect, TextDisplay, TextInput, TextInputStyle, Thumbnail,
-    UnfurledMediaItem,
+    ActionRow, Button, ButtonStyle, Checkbox, CheckboxGroup, ChoiceOption, Collapsible,
+    CollapsibleItem, ColorPicker, Component, Container, FileComponent, FileUpload, Label,
+    MediaGallery, MediaGalleryItem, MenuActionItem, MenuActionItemStyle, OverflowMenu,
+    OverflowMenuGroup, RadioGroup, Section, SelectDefaultValue, SelectDefaultValueType, SelectMenu,
+    SelectOption, Separator, SeparatorSpacing, StringSelect, TextDisplay, TextInput,
+    TextInputStyle, Thumbnail, ThumbnailSize, UnfurledMediaItem,
 };
 use crate::channel::ChannelType;
 use crate::id::Id;
@@ -48,7 +49,11 @@ into_component!(
     FileUpload,
     RadioGroup,
     CheckboxGroup,
-    Checkbox
+    Checkbox,
+    Collapsible,
+    OverflowMenu,
+    MenuActionItem,
+    ColorPicker
 );
 
 impl From<FileComponent> for Component {
@@ -413,6 +418,7 @@ impl Thumbnail {
             media: UnfurledMediaItem::new(url.as_ref()),
             description: None,
             spoiler: false,
+            size: None,
         }
     }
 
@@ -427,6 +433,13 @@ impl Thumbnail {
     #[must_use]
     pub fn spoiler(mut self) -> Self {
         self.spoiler = true;
+        self
+    }
+
+    /// Set the thumbnail size.
+    #[must_use]
+    pub fn size(mut self, size: ThumbnailSize) -> Self {
+        self.size = Some(size);
         self
     }
 }
@@ -626,9 +639,154 @@ impl Checkbox {
     }
 }
 
+impl Collapsible {
+    /// Collapsible layout component with 1-10 items (Components V2).
+    pub fn new(items: impl IntoIterator<Item = CollapsibleItem>) -> Self {
+        Self {
+            id: None,
+            items: items.into_iter().collect(),
+        }
+    }
+}
+
+impl CollapsibleItem {
+    /// Item with a label and at least one child component.
+    pub fn new<C: Into<Component>>(
+        label: impl AsRef<str>,
+        components: impl IntoIterator<Item = C>,
+    ) -> Self {
+        Self {
+            label: label.as_ref().into(),
+            description: None,
+            expanded: false,
+            components: components.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    /// Description shown below the label.
+    #[must_use]
+    pub fn description(mut self, text: impl AsRef<str>) -> Self {
+        self.description = Some(text.as_ref().into());
+        self
+    }
+
+    /// Start expanded when the message is first displayed.
+    #[must_use]
+    pub fn expanded(mut self) -> Self {
+        self.expanded = true;
+        self
+    }
+}
+
+impl OverflowMenu {
+    /// Overflow menu button with 1-8 groups (Components V2).
+    pub fn new(groups: impl IntoIterator<Item = OverflowMenuGroup>) -> Self {
+        Self {
+            id: None,
+            groups: groups.into_iter().collect(),
+        }
+    }
+}
+
+impl OverflowMenuGroup {
+    /// Group of 1-8 [`MenuActionItem`]s.
+    pub fn new<C: Into<Component>>(components: impl IntoIterator<Item = C>) -> Self {
+        Self {
+            label: None,
+            components: components.into_iter().map(Into::into).collect(),
+        }
+    }
+
+    /// Header text displayed above the group.
+    #[must_use]
+    pub fn label(mut self, text: impl AsRef<str>) -> Self {
+        self.label = Some(text.as_ref().into());
+        self
+    }
+}
+
+impl MenuActionItem {
+    /// Standard action item.
+    pub fn new(custom_id: impl AsRef<str>, label: impl AsRef<str>) -> Self {
+        Self {
+            id: None,
+            custom_id: Some(custom_id.as_ref().into()),
+            label: label.as_ref().into(),
+            style: Some(MenuActionItemStyle::Default),
+            description: None,
+            url: None,
+            emoji: None,
+            disabled: false,
+        }
+    }
+
+    /// Destructive action item.
+    pub fn danger(custom_id: impl AsRef<str>, label: impl AsRef<str>) -> Self {
+        Self {
+            style: Some(MenuActionItemStyle::Danger),
+            ..Self::new(custom_id, label)
+        }
+    }
+
+    /// Link item that opens a URL without sending an interaction.
+    pub fn link(url: impl AsRef<str>, label: impl AsRef<str>) -> Self {
+        Self {
+            id: None,
+            custom_id: None,
+            label: label.as_ref().into(),
+            style: Some(MenuActionItemStyle::Link),
+            description: None,
+            url: Some(url.as_ref().into()),
+            emoji: None,
+            disabled: false,
+        }
+    }
+
+    /// Description shown below the label.
+    #[must_use]
+    pub fn description(mut self, text: impl AsRef<str>) -> Self {
+        self.description = Some(text.as_ref().into());
+        self
+    }
+
+    /// Greyed out, not clickable.
+    #[must_use]
+    pub fn disabled(mut self) -> Self {
+        self.disabled = true;
+        self
+    }
+}
+
+impl ColorPicker {
+    /// Color picker in a modal (wrap it in a [`Label`]).
+    pub fn new(custom_id: impl AsRef<str>) -> Self {
+        Self {
+            id: None,
+            custom_id: custom_id.as_ref().into(),
+            required: None,
+            default: None,
+        }
+    }
+
+    /// Pre-selected RGB color (`0x000000`..=`0xFFFFFF`).
+    #[must_use]
+    pub fn default_color(mut self, color: u32) -> Self {
+        self.default = Some(color);
+        self
+    }
+
+    /// Allow submitting without choosing a color.
+    #[must_use]
+    pub fn optional(mut self) -> Self {
+        self.required = Some(false);
+        self
+    }
+}
+
 impl Component {
     /// Whether this is a Components V2 layout/content component (section,
-    /// text display, thumbnail, media gallery, file, separator, container).
+    /// text display, thumbnail, media gallery, file, separator, container,
+    /// collapsible, overflow menu, menu action item).
     /// Messages with these need the `IS_COMPONENTS_V2` flag, which cordex
     /// sets on its own.
     pub const fn is_v2(&self) -> bool {
@@ -641,6 +799,9 @@ impl Component {
                 | Self::File(_)
                 | Self::Separator(_)
                 | Self::Container(_)
+                | Self::Collapsible(_)
+                | Self::OverflowMenu(_)
+                | Self::MenuActionItem(_)
         )
     }
 }

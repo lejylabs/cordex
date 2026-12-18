@@ -391,7 +391,7 @@ pub struct SubmittedComponent {
     pub id: Option<u32>,
     /// Developer `custom_id`.
     pub custom_id: Option<Box<str>>,
-    /// Text-input or radio-group value (string), checkbox state (bool).
+    /// Text-input or radio-group value (string), checkbox state (bool), or color picker RGB (u32).
     pub value: Option<SubmittedValue>,
     /// Selected values (selects, file uploads, checkbox groups).
     #[serde(default)]
@@ -404,29 +404,39 @@ pub struct SubmittedComponent {
 }
 
 /// `value` of a [`SubmittedComponent`]: a string for text inputs and radio
-/// groups, a boolean for checkboxes.
+/// groups, a boolean for checkboxes, or an RGB integer for color pickers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SubmittedValue {
     /// Text input or radio group.
     Text(Box<str>),
     /// Checkbox (`true` = checked).
     Bool(bool),
+    /// Color picker (RGB integer `0x000000`..=`0xFFFFFF`).
+    Int(u32),
 }
 
 impl SubmittedValue {
-    /// The string value, `None` for a checkbox.
+    /// The string value, `None` for non-text values.
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Self::Text(text) => Some(text),
-            Self::Bool(_) => None,
+            Self::Bool(_) | Self::Int(_) => None,
         }
     }
 
-    /// The checkbox state, `None` for a string value.
+    /// The checkbox state, `None` for non-boolean values.
     pub const fn as_bool(&self) -> Option<bool> {
         match self {
             Self::Bool(checked) => Some(*checked),
-            Self::Text(_) => None,
+            Self::Text(_) | Self::Int(_) => None,
+        }
+    }
+
+    /// The integer value (e.g. color picker RGB), `None` for non-integer values.
+    pub const fn as_u32(&self) -> Option<u32> {
+        match self {
+            Self::Int(value) => Some(*value),
+            Self::Text(_) | Self::Bool(_) => None,
         }
     }
 }
@@ -436,6 +446,7 @@ impl Serialize for SubmittedValue {
         match self {
             Self::Text(text) => serializer.serialize_str(text),
             Self::Bool(checked) => serializer.serialize_bool(*checked),
+            Self::Int(value) => serializer.serialize_u32(*value),
         }
     }
 }
@@ -448,7 +459,7 @@ impl<'de> Deserialize<'de> for SubmittedValue {
             type Value = SubmittedValue;
 
             fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("a string or a boolean")
+                f.write_str("a string, a boolean, or an integer")
             }
 
             fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
@@ -457,6 +468,18 @@ impl<'de> Deserialize<'de> for SubmittedValue {
 
             fn visit_bool<E: serde::de::Error>(self, v: bool) -> Result<Self::Value, E> {
                 Ok(SubmittedValue::Bool(v))
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+                u32::try_from(v)
+                    .map(SubmittedValue::Int)
+                    .map_err(|_| E::custom("integer out of range for u32"))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+                u32::try_from(v)
+                    .map(SubmittedValue::Int)
+                    .map_err(|_| E::custom("integer out of range for u32"))
             }
         }
 
@@ -1155,7 +1178,11 @@ mod tests {
             serde_json::to_string(&SubmittedValue::Text("x".into())).unwrap(),
             r#""x""#
         );
-        assert!(serde_json::from_str::<SubmittedValue>("1").is_err());
+        let color: SubmittedValue = serde_json::from_str("5793266").unwrap();
+        assert_eq!(color.as_u32(), Some(0x5865F2));
+        assert_eq!(serde_json::to_string(&color).unwrap(), "5793266");
+        assert!(serde_json::from_str::<SubmittedValue>("{}").is_err());
+        assert!(serde_json::from_str::<SubmittedValue>("-1").is_err());
     }
 
     #[test]

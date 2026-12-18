@@ -6,6 +6,17 @@ All notable changes are listed here. The project follows
 
 ## Unreleased
 
+## 0.3.3 - 2026-12-18
+
+- **Discord API (`cordex-model`):**
+  - Added new Components V2 and modal component types: `Collapsible` (type `24`) & `CollapsibleItem`, `OverflowMenu` (type `25`) & `OverflowMenuGroup`, `MenuActionItem` (type `26`) & `MenuActionItemStyle`, and `ColorPicker` (type `28`), with ergonomic builders and `Component::is_v2` / `count_nested` support (pinned `discord-api-docs@564757924c5d`, #10).
+  - Added `Thumbnail.size` (`ThumbnailSize` enum) and `Thumbnail::size(...)` builder.
+  - Added `SubmittedValue::Int(u32)` and `SubmittedValue::as_u32()` for `ColorPicker` modal submit responses.
+- **Dependencies & Housekeeping:**
+  - Updated `rusqlite` to `0.44.0` (migrated `ToSql` implementations to the new `Assign<'_>` API).
+  - Documented `mimalloc` as the recommended global allocator.
+  - Updated `Cargo.lock` dependency versions and refreshed API coverage report (2144/2144, 100.0%).
+
 ## 0.3.2 - 2026-12-06
 
 - **Serverless & `wasm32-unknown-unknown` Support (`cordex-http`, `cordex-interactions`, `cordex`):**

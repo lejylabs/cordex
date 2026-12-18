@@ -63,6 +63,14 @@ pub enum Component {
     CheckboxGroup(CheckboxGroup),
     /// 23: yes/no checkbox (modals).
     Checkbox(Checkbox),
+    /// 24: collapsible group of items.
+    Collapsible(Collapsible),
+    /// 25: overflow menu button.
+    OverflowMenu(OverflowMenu),
+    /// 26: action item inside an overflow menu.
+    MenuActionItem(MenuActionItem),
+    /// 28: color picker (modals).
+    ColorPicker(ColorPicker),
     /// A type this version does not know (or an undocumented one).
     Unknown(UnknownComponent),
 }
@@ -101,6 +109,18 @@ impl Component {
             }
             Self::Container(c) => c.components.iter().map(Self::count_nested).sum(),
             Self::Label(l) => l.component.count_nested(),
+            Self::Collapsible(c) => c
+                .items
+                .iter()
+                .flat_map(|item| &item.components)
+                .map(Self::count_nested)
+                .sum(),
+            Self::OverflowMenu(m) => m
+                .groups
+                .iter()
+                .flat_map(|group| &group.components)
+                .map(Self::count_nested)
+                .sum(),
             _ => 0,
         }
     }
@@ -145,6 +165,10 @@ impl Component {
             Self::RadioGroup(_) => 21,
             Self::CheckboxGroup(_) => 22,
             Self::Checkbox(_) => 23,
+            Self::Collapsible(_) => 24,
+            Self::OverflowMenu(_) => 25,
+            Self::MenuActionItem(_) => 26,
+            Self::ColorPicker(_) => 28,
             Self::Unknown(u) => u.kind,
         }
     }
@@ -193,6 +217,10 @@ fn parse_component(raw: Box<RawValue>) -> Result<Component, serde_json::Error> {
         21 => serde_json::from_str(json).map(Component::RadioGroup),
         22 => serde_json::from_str(json).map(Component::CheckboxGroup),
         23 => serde_json::from_str(json).map(Component::Checkbox),
+        24 => serde_json::from_str(json).map(Component::Collapsible),
+        25 => serde_json::from_str(json).map(Component::OverflowMenu),
+        26 => serde_json::from_str(json).map(Component::MenuActionItem),
+        28 => serde_json::from_str(json).map(Component::ColorPicker),
         _ => Ok(Component::Unknown(UnknownComponent { kind, raw })),
     }
 }
@@ -304,6 +332,10 @@ impl Serialize for Component {
             Self::RadioGroup(c) => tagged(kind, c, serializer),
             Self::CheckboxGroup(c) => tagged(kind, c, serializer),
             Self::Checkbox(c) => tagged(kind, c, serializer),
+            Self::Collapsible(c) => tagged(kind, c, serializer),
+            Self::OverflowMenu(c) => tagged(kind, c, serializer),
+            Self::MenuActionItem(c) => tagged(kind, c, serializer),
+            Self::ColorPicker(c) => tagged(kind, c, serializer),
             Self::Unknown(u) => u.raw.serialize(serializer),
         }
     }
@@ -541,6 +573,25 @@ component_struct! {
         /// Blurred as spoiler.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         pub spoiler: bool,
+        /// Thumbnail size (defaults to [`ThumbnailSize::LargeResponsive`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub size: Option<ThumbnailSize>,
+    }
+}
+
+int_enum! {
+    /// Size of a [`Thumbnail`].
+    pub enum ThumbnailSize: u8 {
+        /// Large, shrinking when the message has less room (default).
+        LargeResponsive = 0,
+        /// Large.
+        Large = 1,
+        /// Medium, shrinking when the message has less room.
+        MediumResponsive = 2,
+        /// Medium.
+        Medium = 3,
+        /// Small.
+        Small = 4,
     }
 }
 
@@ -711,6 +762,101 @@ component_struct! {
     }
 }
 
+component_struct! {
+    /// Collapsible layout component grouping 1-10 items.
+    pub struct Collapsible {
+        /// Collapsible items (1-10).
+        pub items: Vec<CollapsibleItem>,
+    }
+}
+
+/// Item of a [`Collapsible`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct CollapsibleItem {
+    /// Text displayed for the item (1-100 characters).
+    pub label: Box<str>,
+    /// Text displayed below the label (1-100 characters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<Box<str>>,
+    /// Whether the item is expanded initially (defaults to `false`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub expanded: bool,
+    /// Components shown when the item is expanded (at least 1).
+    pub components: Vec<Component>,
+}
+
+component_struct! {
+    /// Button that opens a menu of [`MenuActionItem`]s.
+    pub struct OverflowMenu {
+        /// Menu groups (1-8 groups, max 8 items total).
+        pub groups: Vec<OverflowMenuGroup>,
+    }
+}
+
+/// Group of [`MenuActionItem`]s in an [`OverflowMenu`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
+pub struct OverflowMenuGroup {
+    /// Header text displayed above the group (1-80 characters).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<Box<str>>,
+    /// Menu action items (1-8).
+    pub components: Vec<Component>,
+}
+
+component_struct! {
+    /// Single action inside an [`OverflowMenuGroup`].
+    pub struct MenuActionItem {
+        /// Developer ID (required for non-link items; 1-100 characters).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub custom_id: Option<Box<str>>,
+        /// Text that appears on the item (1-80 characters).
+        pub label: Box<str>,
+        /// Item style (defaults to [`MenuActionItemStyle::Default`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub style: Option<MenuActionItemStyle>,
+        /// Text that appears below the label (1-100 characters).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub description: Option<Box<str>>,
+        /// URL for link-style items (max 512 characters).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub url: Option<Box<str>>,
+        /// Optional partial emoji.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub emoji: Option<Emoji>,
+        /// Whether the item is disabled (defaults to `false`).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub disabled: bool,
+    }
+}
+
+int_enum! {
+    /// Style of a [`MenuActionItem`].
+    pub enum MenuActionItemStyle: u8 {
+        /// A standard action (requires `custom_id`).
+        Default = 1,
+        /// An action with irreversible consequences (requires `custom_id`).
+        Danger = 2,
+        /// Navigates to a URL (requires `url`).
+        Link = 3,
+    }
+}
+
+component_struct! {
+    /// Color picker in a modal (RGB integer `0x000000`..=`0xFFFFFF`).
+    pub struct ColorPicker {
+        /// Developer ID (1-100 characters).
+        pub custom_id: Box<str>,
+        /// Whether a color is required to submit the modal (defaults to `true`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub required: Option<bool>,
+        /// Pre-selected RGB color (`0x000000`..=`0xFFFFFF`).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pub default: Option<u32>,
+    }
+}
+
 /// Media reference: a URL or `attachment://name`; Discord fills the rest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[non_exhaustive]
@@ -860,5 +1006,30 @@ mod tests {
     fn invalid_known_component_is_an_error() {
         assert!(serde_json::from_str::<Component>(r#"{"type":2}"#).is_err());
         assert!(serde_json::from_str::<Component>(r#"{"no_type":1}"#).is_err());
+    }
+
+    #[test]
+    fn new_v2_and_modal_components_round_trip() {
+        let json = r#"{"type":24,"items":[{"label":"New","description":"Details","expanded":true,"components":[{"type":10,"content":"hello"}]}]}"#;
+        let c: Component = serde_json::from_str(json).unwrap();
+        assert_eq!(c.kind(), 24);
+        assert_eq!(c.count_nested(), 2);
+        assert_eq!(serde_json::to_string(&c).unwrap(), json);
+
+        let overflow = r#"{"type":25,"groups":[{"label":"More","components":[{"type":26,"custom_id":"kick","label":"Kick","style":1},{"type":26,"label":"Docs","style":3,"url":"https://discord.com"}]}]}"#;
+        let c: Component = serde_json::from_str(overflow).unwrap();
+        assert_eq!(c.kind(), 25);
+        assert_eq!(c.count_nested(), 3);
+        assert_eq!(serde_json::to_string(&c).unwrap(), overflow);
+
+        let picker = r#"{"type":28,"custom_id":"accent","required":false,"default":5793266}"#;
+        let c: Component = serde_json::from_str(picker).unwrap();
+        assert_eq!(c.kind(), 28);
+        assert_eq!(serde_json::to_string(&c).unwrap(), picker);
+
+        let thumb = r#"{"type":11,"media":{"url":"https://example.com/a.png"},"size":4}"#;
+        let c: Component = serde_json::from_str(thumb).unwrap();
+        assert!(matches!(&c, Component::Thumbnail(t) if t.size == Some(ThumbnailSize::Small)));
+        assert_eq!(serde_json::to_string(&c).unwrap(), thumb);
     }
 }

@@ -93,6 +93,48 @@ const FIELDS: &[(&str, &str, &str, &str)] = &[
         "Checkbox Interaction Response Structure",
     ),
     (
+        "component.rs",
+        "Collapsible",
+        "components/reference.mdx",
+        "Collapsible Structure",
+    ),
+    (
+        "component.rs",
+        "CollapsibleItem",
+        "components/reference.mdx",
+        "Collapsible Item Structure",
+    ),
+    (
+        "component.rs",
+        "OverflowMenu",
+        "components/reference.mdx",
+        "Overflow Menu Structure",
+    ),
+    (
+        "component.rs",
+        "OverflowMenuGroup",
+        "components/reference.mdx",
+        "Overflow Menu Group Structure",
+    ),
+    (
+        "component.rs",
+        "MenuActionItem",
+        "components/reference.mdx",
+        "Menu Action Item Structure",
+    ),
+    (
+        "component.rs",
+        "ColorPicker",
+        "components/reference.mdx",
+        "Color Picker Structure",
+    ),
+    (
+        "interaction.rs",
+        "SubmittedComponent",
+        "components/reference.mdx",
+        "Color Picker Interaction Response Structure",
+    ),
+    (
         "gateway/payload.rs",
         "Envelope",
         "events/gateway-events.mdx",
@@ -1511,6 +1553,18 @@ const ENUMS: &[(&str, &str, &str, &str)] = &[
         "TextInputStyle",
         "components/reference.mdx",
         "Text Input Styles",
+    ),
+    (
+        "component.rs",
+        "ThumbnailSize",
+        "components/reference.mdx",
+        "Thumbnail Sizes",
+    ),
+    (
+        "component.rs",
+        "MenuActionItemStyle",
+        "components/reference.mdx",
+        "Menu Action Item Styles",
     ),
     (
         "channel.rs",

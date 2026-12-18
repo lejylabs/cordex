@@ -5,6 +5,7 @@ Release notes for `cordex`, organized by version. The project follows [Semantic 
 | Version | Date | Highlights |
 | --- | --- | --- |
 | [Unreleased](changelog/unreleased.md) | — | — |
+| [0.3.3](changelog/0.3.3.md) | 2026-12-18 | Added `Collapsible` (`24`), `OverflowMenu` (`25`), `MenuActionItem` (`26`), `ColorPicker` (`28`), `Thumbnail.size` (`ThumbnailSize`), and `SubmittedValue::Int(u32)` (`discord-api-docs@564757924c5d`, 100.0% API coverage), plus `mimalloc` allocator docs |
 | [0.3.2](changelog/0.3.2.md) | 2026-12-06 | Full serverless & `wasm32-unknown-unknown` support (`cordex-http` `?Send` `Transport` & `NoopRateLimiter`, `cordex-interactions` `verify_and_parse`, `from_deferred` & `with_http_sink`, `cordex` WASM features), `OfflineBot::handle_http_interaction`, and `cordex-axum` `200 OK` JSON response + replay protection |
 | [0.3.1](changelog/0.3.1.md) | 2026-12-03 | Added `Message.actor` (`discord-api-docs@0a2391b708a3`), fixed SOCKS5 IP targets, negative bounds, and Redis cache updates, and updated `curve25519-dalek` / `pin-project-lite` |
 | [0.3.0](changelog/0.3.0.md) | 2026-11-29 | Prefix-command framework (`Bot`/`BotModule`), generic `EventCollector<T>`, full Lavalink v4 (Filters, REST & `LavalinkCluster`), `#[derive(Subcommands)]` & full `CommandArgs`, `cordex-axum` `bot_interactions_router`, HTTP/SOCKS5 `ProxyConfig` & `wasm32` `cordex-http`, OAuth2 `client_credentials`/`guilds.join`, and distributed Redis suite (`RedisIdentifyQueue`, `RedisRateLimiter`, `RedisCache`) |

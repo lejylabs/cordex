@@ -5,7 +5,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.3.3"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -19,14 +19,14 @@ categories = ["api-bindings", "asynchronous", "network-programming"]
 
 [workspace.dependencies]
 # Internal crates.
-cordex-model = { version = "0.3.2", path = "crates/model" }
-cordex-http = { version = "0.3.2", path = "crates/http", default-features = false }
-cordex-gateway = { version = "0.3.2", path = "crates/gateway" }
-cordex-cache = { version = "0.3.2", path = "crates/cache" }
-cordex-interactions = { version = "0.3.2", path = "crates/interactions" }
-cordex-macros = { version = "0.3.2", path = "crates/macros" }
-cordex-voice = { version = "0.3.2", path = "crates/voice", default-features = false }
-cordex-lavalink = { version = "0.3.2", path = "crates/lavalink" }
+cordex-model = { version = "0.3.3", path = "crates/model" }
+cordex-http = { version = "0.3.3", path = "crates/http", default-features = false }
+cordex-gateway = { version = "0.3.3", path = "crates/gateway" }
+cordex-cache = { version = "0.3.3", path = "crates/cache" }
+cordex-interactions = { version = "0.3.3", path = "crates/interactions" }
+cordex-macros = { version = "0.3.3", path = "crates/macros" }
+cordex-voice = { version = "0.3.3", path = "crates/voice", default-features = false }
+cordex-lavalink = { version = "0.3.3", path = "crates/lavalink" }
 
 # External crates (PLAN.md §3), approved 2026-11-22. Newest versions the
 # 3-day rule allowed on that day, `default-features = false`, only the
@@ -34,29 +34,29 @@ cordex-lavalink = { version = "0.3.2", path = "crates/lavalink" }
 # that needs them (unused dependencies make cargo warn).
 
 # Models and errors (Phase 1)
-serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
-serde_json = { version = "1.0.154", default-features = false, features = ["std", "raw_value"] }
+serde = { version = "1.0.230", default-features = false, features = ["std", "derive"] }
+serde_json = { version = "1.0.157", default-features = false, features = ["std", "raw_value"] }
 bitflags = { version = "2.13.2", default-features = false }
 thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
 time = { version = "0.3.55", default-features = false, features = ["std", "parsing", "formatting"] }
 
 # Runtime, REST and TLS (Phase 2); TLS via aws-lc-rs and system roots, as in backend-rs
-tokio = { version = "1.54.1", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
+tokio = { version = "1.54.2", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
 bytes = { version = "1.12.2", default-features = false, features = ["std"] }
-http = { version = "1.5.0", default-features = false, features = ["std"] }
-hyper = { version = "1.13.0", default-features = false, features = ["client", "server", "http1"] }
-hyper-util = { version = "0.1.21", default-features = false, features = ["client", "client-legacy", "server", "service", "tokio", "http1"] }
+http = { version = "1.6.0", default-features = false, features = ["std"] }
+hyper = { version = "1.13.1", default-features = false, features = ["client", "server", "http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = ["client", "client-legacy", "server", "service", "tokio", "http1"] }
 http-body-util = { version = "0.1.5", default-features = false }
-hyper-rustls = { version = "0.27.10", default-features = false, features = ["http1", "aws-lc-rs", "rustls-platform-verifier"] }
-rustls = { version = "0.23.46", default-features = false, features = ["std", "aws_lc_rs"] }
+hyper-rustls = { version = "0.27.11", default-features = false, features = ["http1", "aws-lc-rs", "rustls-platform-verifier"] }
+rustls = { version = "0.23.49", default-features = false, features = ["std", "aws_lc_rs"] }
 rustls-platform-verifier = { version = "0.7.1", default-features = false }
 parking_lot = { version = "0.13.0", default-features = false }
 percent-encoding = { version = "2.3.2", default-features = false, features = ["std"] }
 fastrand = { version = "2.5.0", default-features = false, features = ["std"] }
-tracing = { version = "0.1.44", default-features = false, features = ["std"] }
+tracing = { version = "0.1.45", default-features = false, features = ["std"] }
 
 # Gateway (Phase 3); zlib-stream in pure Rust (zlib-rs)
-tokio-websockets = { version = "0.13.3", default-features = false, features = ["client", "fastrand", "sha1_smol", "rustls-platform-verifier", "aws_lc_rs"] }
+tokio-websockets = { version = "0.13.4", default-features = false, features = ["client", "fastrand", "sha1_smol", "rustls-platform-verifier", "aws_lc_rs"] }
 tokio-util = { version = "0.7.20", default-features = false, features = ["rt"] }
 flate2 = { version = "1.1.11", default-features = false, features = ["zlib-rs"] }
 zstd = { version = "0.14.5", default-features = false }
@@ -67,7 +67,7 @@ futures-sink = { version = "0.3.34", default-features = false }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["fast"] }
 
 # Optional metrics export (`metrics` feature on http, gateway and facade)
-metrics = { version = "0.24.6", default-features = false }
+metrics = { version = "0.25.1", default-features = false }
 
 # Optional derive macros (`cordex-macros`, opt-in `macros` feature)
 proc-macro2 = { version = "1.0.107", default-features = false, features = ["proc-macro"] }
@@ -75,9 +75,9 @@ quote = { version = "1.0.47", default-features = false, features = ["proc-macro"
 syn = { version = "3.0.10", default-features = false, features = ["derive", "parsing", "printing", "proc-macro"] }
 
 # Optional PostgreSQL type integration (`postgres-types` feature on cordex-model)
-postgres-types = { version = "0.2.14", default-features = false }
+postgres-types = { version = "0.2.15", default-features = false }
 # Optional SQLite, Redis & MySQL/MariaDB type integrations (opt-in on cordex-model)
-rusqlite = { version = "0.43.0", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.44.0", default-features = false, features = ["bundled"] }
 redis = { version = "1", default-features = false }
 mysql_common = { version = "0.38.2", default-features = false }
 
@@ -88,7 +88,7 @@ axum = { version = "0.8.9", default-features = false, features = ["json", "tokio
 simd-json = { version = "0.19.0", default-features = false, features = ["serde_impl"] }
 
 # Examples, tests, benchmarks only (Phase 7); never in library [dependencies]
-tracing-subscriber = { version = "0.3.23", default-features = false, features = ["std", "fmt", "env-filter", "ansi"] }
+tracing-subscriber = { version = "0.3.24", default-features = false, features = ["std", "fmt", "env-filter", "ansi"] }
 criterion = { version = "0.8.2", default-features = false, features = ["cargo_bench_support"] }
 dhat = { version = "0.3.3", default-features = false }
 
