@@ -1179,7 +1179,7 @@ mod tests {
             r#""x""#
         );
         let color: SubmittedValue = serde_json::from_str("5793266").unwrap();
-        assert_eq!(color.as_u32(), Some(0x5865F2));
+        assert_eq!(color.as_u32(), Some(0x0058_65F2));
         assert_eq!(serde_json::to_string(&color).unwrap(), "5793266");
         assert!(serde_json::from_str::<SubmittedValue>("{}").is_err());
         assert!(serde_json::from_str::<SubmittedValue>("-1").is_err());
