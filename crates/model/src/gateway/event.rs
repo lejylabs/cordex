@@ -305,36 +305,46 @@ pub struct AvailableGuild {
     pub soundboard_sounds: Vec<SoundboardSound>,
 }
 
-impl<'de> Deserialize<'de> for AvailableGuild {
-    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Extra {
-            joined_at: Timestamp,
-            #[serde(default)]
-            large: bool,
-            #[serde(default)]
-            unavailable: bool,
-            #[serde(default)]
-            member_count: u32,
-            #[serde(default)]
-            voice_states: Vec<VoiceState>,
-            #[serde(default)]
-            members: Vec<Member>,
-            #[serde(default)]
-            channels: Vec<Channel>,
-            #[serde(default)]
-            threads: Vec<Channel>,
-            #[serde(default)]
-            guild_scheduled_events: Vec<ScheduledEvent>,
-            #[serde(default)]
-            presences: Vec<PresenceUpdate>,
-            #[serde(default)]
-            stage_instances: Vec<StageInstance>,
-            #[serde(default)]
-            soundboard_sounds: Vec<SoundboardSound>,
-        }
-        let (guild, extra): (Guild, Extra) = crate::serde_util::split_flatten(d)?;
-        Ok(Self {
+/// The gateway-only fields of [`AvailableGuild`].
+#[derive(Deserialize)]
+struct GuildExtra {
+    joined_at: Timestamp,
+    #[serde(default)]
+    large: bool,
+    #[serde(default)]
+    unavailable: bool,
+    #[serde(default)]
+    member_count: u32,
+    #[serde(default)]
+    voice_states: Vec<VoiceState>,
+    #[serde(default)]
+    members: Vec<Member>,
+    #[serde(default)]
+    channels: Vec<Channel>,
+    #[serde(default)]
+    threads: Vec<Channel>,
+    #[serde(default)]
+    guild_scheduled_events: Vec<ScheduledEvent>,
+    #[serde(default)]
+    presences: Vec<PresenceUpdate>,
+    #[serde(default)]
+    stage_instances: Vec<StageInstance>,
+    #[serde(default)]
+    soundboard_sounds: Vec<SoundboardSound>,
+}
+
+impl AvailableGuild {
+    /// Parses the payload straight from its JSON text. The `Deserialize` impl
+    /// has to copy and check the text first, which is slow for big guilds.
+    fn from_json(json: &str) -> serde_json::Result<Self> {
+        Ok(Self::new(
+            serde_json::from_str(json)?,
+            serde_json::from_str(json)?,
+        ))
+    }
+
+    fn new(guild: Guild, extra: GuildExtra) -> Self {
+        Self {
             guild,
             joined_at: extra.joined_at,
             large: extra.large,
@@ -348,7 +358,14 @@ impl<'de> Deserialize<'de> for AvailableGuild {
             presences: extra.presences,
             stage_instances: extra.stage_instances,
             soundboard_sounds: extra.soundboard_sounds,
-        })
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for AvailableGuild {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (guild, extra) = crate::serde_util::split_flatten(d)?;
+        Ok(Self::new(guild, extra))
     }
 }
 
@@ -801,20 +818,46 @@ pub struct UnknownEvent {
     pub data: Box<RawValue>,
 }
 
+/// `joined_at` tells a full guild from the unavailable stub. It is looked at
+/// only when the full guild does not parse: big payloads are read once less.
+fn guild_create(json: &str) -> serde_json::Result<GuildCreate> {
+    #[derive(Deserialize)]
+    struct Peek {
+        joined_at: Option<Timestamp>,
+    }
+
+    match AvailableGuild::from_json(json) {
+        Ok(guild) => Ok(GuildCreate::Available(Box::new(guild))),
+        Err(err) => match serde_json::from_str::<Peek>(json)?.joined_at {
+            Some(_) => Err(err),
+            None => serde_json::from_str(json).map(GuildCreate::Unavailable),
+        },
+    }
+}
+
 impl Event {
     /// Builds an event from a dispatch's name and data. Fails only if a
     /// known event has data that does not match its model.
     pub fn from_dispatch(name: &str, data: Option<&RawValue>) -> serde_json::Result<Self> {
-        if let Some(event) = Self::typed(name, data) {
+        if let Some(event) = Self::typed(name, data.map(RawValue::get)) {
             return event;
         }
-        let data = match data {
-            Some(raw) => raw.to_owned(),
-            None => RawValue::from_string("null".to_owned())?,
-        };
+        let data = data.unwrap_or(RawValue::NULL).to_owned();
         Ok(Self::Unknown(UnknownEvent {
             name: name.into(),
             data,
+        }))
+    }
+
+    /// [`Event::from_dispatch`] for data that is plain JSON text. Also fails
+    /// if `data` is not a single valid JSON value.
+    pub fn from_dispatch_str(name: &str, data: Option<&str>) -> serde_json::Result<Self> {
+        if let Some(event) = Self::typed(name, data) {
+            return event;
+        }
+        Ok(Self::Unknown(UnknownEvent {
+            name: name.into(),
+            data: serde_json::from_str(data.unwrap_or("null"))?,
         }))
     }
 
@@ -823,30 +866,15 @@ impl Event {
         clippy::too_many_lines,
         reason = "one match arm per Discord dispatch event"
     )]
-    fn typed(name: &str, data: Option<&RawValue>) -> Option<serde_json::Result<Self>> {
-        fn parse<'a, T: Deserialize<'a>>(data: Option<&'a RawValue>) -> serde_json::Result<T> {
-            serde_json::from_str(data.map_or("null", RawValue::get))
+    fn typed(name: &str, data: Option<&str>) -> Option<serde_json::Result<Self>> {
+        fn parse<'a, T: Deserialize<'a>>(data: Option<&'a str>) -> serde_json::Result<T> {
+            serde_json::from_str(data.unwrap_or("null"))
         }
 
         let event = match name {
             "READY" => parse(data).map(Self::Ready),
             "RESUMED" => Ok(Self::Resumed),
-            "GUILD_CREATE" => {
-                #[derive(Deserialize)]
-                struct Peek {
-                    joined_at: Option<Timestamp>,
-                }
-                let json = data.map_or("null", RawValue::get);
-                match serde_json::from_str::<Peek>(json) {
-                    Ok(peek) if peek.joined_at.is_some() => parse(data)
-                        .map(GuildCreate::Available)
-                        .map(Self::GuildCreate),
-                    Ok(_) => parse(data)
-                        .map(GuildCreate::Unavailable)
-                        .map(Self::GuildCreate),
-                    Err(err) => Err(err),
-                }
-            }
+            "GUILD_CREATE" => guild_create(data.unwrap_or("null")).map(Self::GuildCreate),
             "GUILD_UPDATE" => parse(data).map(Self::GuildUpdate),
             "GUILD_DELETE" => parse(data).map(Self::GuildDelete),
             "GUILD_BAN_ADD" => parse(data).map(Self::GuildBanAdd),

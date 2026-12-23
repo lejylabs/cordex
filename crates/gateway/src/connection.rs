@@ -202,8 +202,7 @@ impl Connection for WsConnection {
                         return Ok(Some(Incoming::Text(text.into())));
                     }
                     if msg.is_binary() {
-                        let bytes = Bytes::copy_from_slice(&msg.as_payload()[..]);
-                        return Ok(Some(Incoming::Binary(bytes)));
+                        return Ok(Some(Incoming::Binary(msg.into_payload().into())));
                     }
                 }
             }

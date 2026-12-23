@@ -1,6 +1,7 @@
 //! Project tasks.
 //!
-//! - `cargo xtask check`: fmt check, clippy, tests, docs, cargo-deny, layout-check
+//! - `cargo xtask check`: fmt check, clippy, tests, allocation budgets, docs,
+//!   cargo-deny, layout-check
 //! - `cargo xtask layout-check`: crate dependency rules, README/license copies
 //! - `cargo xtask features`: clippy for every supported feature combination
 //! - `cargo xtask release-check`: `check` plus a `cargo publish --dry-run`
@@ -137,6 +138,21 @@ fn check() -> Result<(), String> {
         &[],
     )?;
     run(&["test", "--workspace", "--all-features", "--locked"], &[])?;
+    // Allocation counts do not depend on the machine, unlike the timings of
+    // `xtask bench`; the profile without LTO keeps this quick.
+    run(
+        &[
+            "bench",
+            "-p",
+            "cordex-model",
+            "--bench",
+            "alloc",
+            "--profile",
+            "release-fast",
+            "--locked",
+        ],
+        &[],
+    )?;
     run(
         &[
             "doc",

@@ -823,6 +823,71 @@ fn fatal_close_message_names_the_fix() {
     assert!(text.contains("Privileged Gateway Intents"), "{text}");
 }
 
+/// Identify queue whose turn never comes before the test opens it.
+struct GatedQueue(tokio::sync::Semaphore);
+
+impl crate::IdentifyQueue for GatedQueue {
+    fn acquire(&self, _shard_id: u32) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+        Box::pin(async {
+            self.0.acquire().await.expect("open").forget();
+        })
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn heartbeats_go_on_while_waiting_to_identify() {
+    let queue = Arc::new(GatedQueue(tokio::sync::Semaphore::new(0)));
+    let mut h = harness_with(|b| b.identify_queue(queue.clone()));
+    let (_, mut server) = accept(&mut h).await;
+    server.send_json(hello(10_000));
+    let presence = UpdatePresence::new(Status::Online);
+    let mut update = std::pin::pin!(h.shard.update_presence(&presence));
+    // Longer than the hello and ready timeouts together.
+    for _ in 0..6 {
+        let raw = tokio::select! {
+            raw = timeout(Duration::from_secs(11), server.recv_json()) => {
+                raw.expect("no heartbeat in time").expect("closed")
+            }
+            _ = &mut update => panic!("sent a command before identify"),
+        };
+        assert_eq!(opcode(&raw), 1, "expected only heartbeats, got {raw}");
+        server.send_json(r#"{"op":11}"#);
+    }
+    queue.0.add_permits(1);
+    let raw = server.recv_json().await.expect("closed");
+    assert_eq!(opcode(&raw), 2, "expected identify, got {raw}");
+    update.await.unwrap();
+    assert_eq!(opcode(&server.recv_json().await.expect("closed")), 3);
+}
+
+#[tokio::test(start_paused = true)]
+async fn close_does_not_wait_for_the_identify_turn() {
+    let queue = Arc::new(GatedQueue(tokio::sync::Semaphore::new(0)));
+    let mut h = harness_with(|b| b.identify_queue(queue));
+    let (_, mut server) = accept(&mut h).await;
+    server.send_json(hello(1_000));
+    recv_opcode(&mut server, 1).await;
+    timeout(Duration::from_secs(5), h.shard.close(CloseMode::Terminate))
+        .await
+        .expect("close hangs")
+        .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn abandoned_identify_turn_costs_no_session_start() {
+    use crate::IdentifyQueue;
+
+    let queue = crate::LocalIdentifyQueue::new(1)
+        .with_session_limit(SessionStartLimit::new(1000, 2, 3_600_000, 1));
+    queue.acquire(0).await;
+    let gave_up = timeout(Duration::from_secs(1), queue.acquire(1)).await;
+    assert!(gave_up.is_err());
+    // The second session start is still there: only the spacing is waited for.
+    timeout(IDENTIFY_SPACING, queue.acquire(1))
+        .await
+        .expect("session start was lost");
+}
+
 #[tokio::test(start_paused = true)]
 async fn decompressed_message_cap_is_configurable() {
     let mut h = harness_with(|b| b.max_message_bytes(64));

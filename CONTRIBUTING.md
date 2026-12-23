@@ -33,7 +33,7 @@ Thanks for helping! Bug reports, docs fixes and code are all welcome.
   (`.cargo/config.toml`); builds use `--locked`.
 
 ```bash
-cargo xtask check      # fmt, clippy, tests, docs, cargo-deny, layout rules
+cargo xtask check      # fmt, clippy, tests, allocation budgets, docs, cargo-deny, layout rules
 cargo xtask features   # every supported feature combination
 cargo xtask coverage   # regenerate docs/coverage.md (needs curl, tar + network)
 cargo xtask bench      # benchmarks vs. benches/baseline.json (before larger merges)

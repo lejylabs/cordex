@@ -1,6 +1,8 @@
 //! One connection lifetime: hello, identify/resume, heartbeat, dispatch.
 
 use std::collections::{HashMap, VecDeque};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -8,7 +10,7 @@ use std::time::Duration;
 use bytes::Bytes;
 use cordex_model::gateway::command::{Command, ConnectionProperties, Heartbeat, Identify, Resume};
 use cordex_model::gateway::event::{Event, GuildMembersChunk};
-use cordex_model::gateway::{CloseAction, CloseCode, Envelope, Hello, Intents, OpCode};
+use cordex_model::gateway::{CloseAction, CloseCode, Hello, Intents, OpCode, RawEnvelope};
 use cordex_model::guild::Member;
 use parking_lot::{Mutex, MutexGuard};
 use tokio::sync::{mpsc, oneshot};
@@ -164,6 +166,9 @@ struct Session<'a, C: Connector, Conn> {
     try_resume: bool,
     pending_event: Option<Event>,
     identify_at: Option<Instant>,
+    /// Place in the identify queue. Polled by the session loop, so heartbeats
+    /// and shutdown go on while the shard waits for its turn.
+    identify_turn: Option<Pin<Box<dyn Future<Output = ()> + Send>>>,
     user_q: VecDeque<UserCommand>,
     members: HashMap<Box<str>, PendingMembers>,
     json_buf: Vec<u8>,
@@ -394,6 +399,7 @@ async fn run_session<C: Connector>(
         try_resume,
         pending_event: None,
         identify_at: None,
+        identify_turn: None,
         user_q: VecDeque::new(),
         members: HashMap::new(),
         json_buf: Vec::with_capacity(256),
@@ -413,7 +419,7 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
             }
             self.flush_block_event();
             let now = Instant::now();
-            let user_ready_at = if self.user_q.is_empty() {
+            let user_ready_at = if self.user_q.is_empty() || !self.greeted() {
                 None
             } else {
                 Some(now + self.outbound.user_wait(now))
@@ -459,7 +465,10 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
                     }
                 }
                 () = sleep_until_opt(self.identify_at) => {
-                    self.identify_at = None;
+                    self.queue_identify();
+                }
+                () = wait_turn(&mut self.identify_turn) => {
+                    self.identify_turn = None;
                     if let Some(end) = self.send_identify().await {
                         return end;
                     }
@@ -537,7 +546,10 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
                     .increment(u64::try_from(out.len()).unwrap_or(u64::MAX));
                 let end = match std::str::from_utf8(&out) {
                     Ok(json) => self.on_json(json).await,
-                    Err(_) => None,
+                    Err(err) => {
+                        tracing::error!(shard = self.shared.shard.number(), %err, "zstd");
+                        Some(self.reconnect_close_now(true, true).await)
+                    }
                 };
                 crate::zlib::shrink_output(&mut out);
                 self.zlib_out = out;
@@ -564,7 +576,10 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
                         .increment(u64::try_from(out.len()).unwrap_or(u64::MAX));
                     let end = match std::str::from_utf8(&out) {
                         Ok(json) => self.on_json(json).await,
-                        Err(_) => None,
+                        Err(err) => {
+                            tracing::error!(shard = self.shared.shard.number(), %err, "zlib");
+                            Some(self.reconnect_close_now(true, true).await)
+                        }
                     };
                     crate::zlib::shrink_output(&mut out);
                     self.zlib_out = out;
@@ -628,7 +643,7 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
     }
 
     async fn on_json(&mut self, json: &str) -> Option<SessionEnd> {
-        let envelope = match Envelope::parse(json) {
+        let envelope = match RawEnvelope::parse(json) {
             Ok(env) => env,
             Err(err) => {
                 tracing::debug!(shard = self.shared.shard.number(), %err, "malformed gateway json");
@@ -682,7 +697,8 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
                 if self.try_resume && self.shared.resume_info().is_some() {
                     self.send_resume().await
                 } else {
-                    self.send_identify().await
+                    self.queue_identify();
+                    None
                 }
             }
             OpCode::HeartbeatAck => {
@@ -705,7 +721,7 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
         }
     }
 
-    fn on_dispatch(&mut self, envelope: &Envelope<'_>) -> Option<SessionEnd> {
+    fn on_dispatch(&mut self, envelope: &RawEnvelope<'_>) -> Option<SessionEnd> {
         if let Some(s) = envelope.s {
             self.seq = Some(s);
             if let Some(info) = lock(&self.shared.resume).as_mut() {
@@ -714,7 +730,7 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
         }
         let name = envelope.t.as_deref().unwrap_or("");
         if name == "READY" {
-            match Event::from_dispatch(name, envelope.d) {
+            match envelope.event() {
                 Ok(Event::Ready(ready)) => {
                     self.shared.store_resume(ResumeInfo {
                         session_id: ready.session_id.clone(),
@@ -748,7 +764,7 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
             return None;
         }
         if name == "GUILD_MEMBERS_CHUNK" {
-            match Event::from_dispatch(name, envelope.d) {
+            match envelope.event() {
                 Ok(Event::GuildMembersChunk(chunk)) => {
                     self.on_member_chunk(&chunk);
                     if self.shared.event_types.wants(name) {
@@ -763,7 +779,7 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
         if !self.shared.event_types.wants(name) {
             return None;
         }
-        match Event::from_dispatch(name, envelope.d) {
+        match envelope.event() {
             Ok(event) => self.deliver(event),
             Err(err) => tracing::warn!(
                 shard = self.shared.shard.number(),
@@ -848,11 +864,25 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
         None
     }
 
+    /// Whether Identify or Resume was sent. Discord closes the connection on
+    /// any other command before that.
+    fn greeted(&self) -> bool {
+        self.heartbeat_interval.is_some()
+            && self.identify_at.is_none()
+            && self.identify_turn.is_none()
+    }
+
+    /// Line up for Identify; the session loop sends it when it is our turn.
+    fn queue_identify(&mut self) {
+        let queue = Arc::clone(&self.shared.identify_queue);
+        let shard = self.shared.shard.number();
+        self.identify_at = None;
+        self.identify_turn = Some(Box::pin(async move { queue.acquire(shard).await }));
+        // The wait may be long; `send_identify` sets the next deadline.
+        self.phase_deadline = None;
+    }
+
     async fn send_identify(&mut self) -> Option<SessionEnd> {
-        self.shared
-            .identify_queue
-            .acquire(self.shared.shard.number())
-            .await;
         self.shared.set_state(ShardState::Identifying);
         let properties = ConnectionProperties {
             os: std::env::consts::OS,
@@ -881,7 +911,8 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
 
     async fn send_resume(&mut self) -> Option<SessionEnd> {
         let Some(info) = self.shared.resume_info() else {
-            return self.send_identify().await;
+            self.queue_identify();
+            return None;
         };
         self.shared.set_state(ShardState::Resuming);
         let resume = Resume::new(self.shared.token.expose(), &info.session_id, info.seq);
@@ -1029,6 +1060,13 @@ impl<C: Connector, Conn: Connection> Session<'_, C, Conn> {
             let _ = done.send(resume.clone());
         }
         SessionEnd::Shutdown { resume }
+    }
+}
+
+async fn wait_turn(turn: &mut Option<Pin<Box<dyn Future<Output = ()> + Send>>>) {
+    match turn {
+        Some(turn) => turn.await,
+        None => std::future::pending().await,
     }
 }
 

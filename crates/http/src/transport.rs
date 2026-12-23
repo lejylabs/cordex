@@ -64,6 +64,11 @@ pub trait Transport: 'static {
     fn send(&self, request: Request<Bytes>) -> TransportFuture<'_>;
 }
 
+/// How long an idle connection stays open. A quiet bot must not pay for a new
+/// TLS handshake on the first interaction response after a pause.
+#[cfg(not(target_arch = "wasm32"))]
+const POOL_IDLE_TIMEOUT: Duration = Duration::from_mins(5);
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct HyperTransport {
     client: HyperClient<hyper_rustls::HttpsConnector<HttpConnector>, Full<Bytes>>,
@@ -104,7 +109,7 @@ impl HyperTransport {
 
         let mut builder = HyperClient::builder(TokioExecutor::new());
         builder
-            .pool_idle_timeout(Duration::from_secs(30))
+            .pool_idle_timeout(POOL_IDLE_TIMEOUT)
             .pool_timer(TokioTimer::new())
             .timer(TokioTimer::new());
         #[cfg(feature = "http2")]

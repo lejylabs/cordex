@@ -27,7 +27,7 @@ Active -> Reconnecting (resume | new session) | Disconnected (fatal) | ShuttingD
 - After `HELLO`, the first heartbeat is scheduled at
   `heartbeat_interval * random(0..1)`, then every `heartbeat_interval`.
 - Heartbeats run inside the shard's own select loop and are never blocked by
-  slow event consumers.
+  slow event consumers or by waiting for the identify queue.
 - If no `HEARTBEAT_ACK` arrives before the next heartbeat is due, the
   connection is treated as a zombie: the shard closes with code `4000` and
   resumes.
@@ -48,8 +48,8 @@ Active -> Reconnecting (resume | new session) | Disconnected (fatal) | ShuttingD
 ## Event filtering and compression
 
 - **`EventTypeFlags`:** Envelopes (`{ op, d, s, t }`) are parsed in two
-  steps. If `t` is not in the shard's `EventTypeFlags`, `d` is skipped without
-  deserializing the payload (~8× faster than full parsing; see
+  steps. If `t` is not in the shard's `EventTypeFlags`, `d` is dropped without
+  even being scanned (`RawEnvelope`, about 30 ns per event; see
   `docs/performance.md`).
 - **Limits:** WebSocket frames default to a 16 MiB cap
   (`WsConnector::max_frame_bytes`); decompressed `zlib-stream` messages

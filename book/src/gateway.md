@@ -21,7 +21,7 @@ let bot = Bot::new(token)
 
 ## Event Filtering (`EventTypeFlags`)
 
-When using `cordex-gateway` directly (without `Bot`), pass `EventTypeFlags` to `ShardBuilder` so unneeded dispatch events are skipped *before* JSON deserialization — saving significant CPU and allocations on busy shards (~0.36 µs per filtered event).
+When using `cordex-gateway` directly (without `Bot`), pass `EventTypeFlags` to `ShardBuilder` so unneeded dispatch events are skipped *before* JSON deserialization — saving significant CPU and allocations on busy shards (~30 ns per filtered event).
 
 ## Transport Compression (`zlib-stream` vs. `zstd-stream`)
 

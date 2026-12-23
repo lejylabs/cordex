@@ -31,6 +31,9 @@ use crate::route::Route;
 const SHARDS: usize = 16;
 #[cfg(not(target_arch = "wasm32"))]
 const BUCKET_TTL: Duration = Duration::from_mins(10);
+/// A bucket idle for this long has no request on its way any more.
+#[cfg(not(target_arch = "wasm32"))]
+const IN_FLIGHT_TTL: Duration = Duration::from_mins(1);
 #[cfg(not(target_arch = "wasm32"))]
 const INVALID_WINDOW: Duration = Duration::from_mins(10);
 #[cfg(not(target_arch = "wasm32"))]
@@ -175,8 +178,8 @@ pub use in_process::InProcessRateLimiter;
 mod in_process {
     use super::{
         BUCKET_TTL, Cow, DEFAULT_GLOBAL_RPS, DefaultHasher, Duration, Future, Hash, HashMap,
-        Hasher, HeaderMap, HttpError, Instant, Mutex, Notify, Pin, RateLimitScope, RateLimiter,
-        RequestPriority, Route, SHARDS, StatusCode, fmt, parse_secs,
+        Hasher, HeaderMap, HttpError, IN_FLIGHT_TTL, Instant, Mutex, Notify, Pin, RateLimitScope,
+        RateLimiter, RequestPriority, Route, SHARDS, StatusCode, fmt, parse_secs,
     };
 
     /// Default in-process limiter: per-route buckets, global 50 rps, global 429 lock.
@@ -250,54 +253,71 @@ mod in_process {
         remaining: i64,
         limit: i64,
         reset_at: Instant,
+        /// Length of a full window, used until a response tells the real reset.
         window: Duration,
         last_used: Instant,
+        /// Granted requests whose response has not been recorded yet.
+        in_flight: i64,
+        /// Whether Discord's headers have filled in `limit` yet.
+        learned: bool,
     }
 
     impl Bucket {
-        fn probe() -> std::sync::Arc<Self> {
+        fn new(reset_in: Duration) -> std::sync::Arc<Self> {
             let now = Instant::now();
             std::sync::Arc::new(Self {
                 state: Mutex::new(BucketState {
                     remaining: 1,
                     limit: 1,
-                    // Far future: waiters sleep until `record` notifies.
-                    reset_at: now + Duration::from_secs(3600),
+                    reset_at: now + reset_in,
                     window: Duration::from_secs(1),
                     last_used: now,
+                    in_flight: 0,
+                    learned: false,
                 }),
                 notify: Notify::new(),
             })
         }
 
+        /// Bucket of a route whose hash is unknown: one request at a time.
+        fn probe() -> std::sync::Arc<Self> {
+            // Far future: waiters sleep until `record` notifies.
+            Self::new(Duration::from_hours(1))
+        }
+
         fn known() -> std::sync::Arc<Self> {
-            let now = Instant::now();
-            std::sync::Arc::new(Self {
-                state: Mutex::new(BucketState {
-                    remaining: 1,
-                    limit: 1,
-                    reset_at: now,
-                    window: Duration::from_secs(1),
-                    last_used: now,
-                }),
-                notify: Notify::new(),
-            })
+            Self::new(Duration::ZERO)
         }
 
         fn unused_since(&self, now: Instant) -> Duration {
             now.saturating_duration_since(self.state.lock().last_used)
         }
 
+        /// Whether a permit is free, without taking it; else the time to wait.
+        fn check(&self) -> Result<(), Duration> {
+            Self::check_locked(&mut self.state.lock())
+        }
+
         fn try_take(&self) -> Result<(), Duration> {
-            let now = Instant::now();
             let mut st = self.state.lock();
+            Self::check_locked(&mut st)?;
+            st.remaining -= 1;
+            st.in_flight += 1;
+            Ok(())
+        }
+
+        fn check_locked(st: &mut BucketState) -> Result<(), Duration> {
+            let now = Instant::now();
+            if now.saturating_duration_since(st.last_used) > IN_FLIGHT_TTL {
+                // Responses that never came back must not count forever.
+                st.in_flight = 0;
+            }
             st.last_used = now;
             if now >= st.reset_at {
                 st.remaining = st.limit.max(0);
                 st.reset_at = now + st.window;
             }
             if st.remaining > 0 {
-                st.remaining -= 1;
                 Ok(())
             } else {
                 Err(st
@@ -307,10 +327,15 @@ mod in_process {
             }
         }
 
-        fn apply(&self, headers: &ParsedHeaders) {
+        /// Update from a response. `taken_here` is false when the request took
+        /// its permit from another bucket (the probe before the hash was known).
+        fn apply(&self, headers: &ParsedHeaders, taken_here: bool) {
             let now = Instant::now();
             let mut st = self.state.lock();
             st.last_used = now;
+            if taken_here {
+                st.in_flight = (st.in_flight - 1).max(0);
+            }
             if headers.limit.is_none()
                 && headers.remaining.is_none()
                 && headers.reset_after.is_none()
@@ -319,25 +344,51 @@ mod in_process {
                 // No rate limit information at all (some routes send none):
                 // the request is done, so let the next one through now instead
                 // of waiting for a reset that never comes (a probe bucket's
-                // `reset_at` is an hour away).
-                st.reset_at = now;
+                // `reset_at` is an hour away). A bucket with a known limit
+                // keeps its window.
+                if !st.learned {
+                    st.reset_at = now;
+                }
                 drop(st);
                 self.notify.notify_waiters();
                 return;
             }
-            if let Some(limit) = headers.limit {
-                st.limit = i64::from(limit);
+            let reset_at = headers.reset_after.map(|after| now + after);
+            let limit = headers.limit.map(i64::from);
+            let relearn = !st.learned || limit.is_some_and(|limit| limit != st.limit);
+            // Within one window the reset stays put (up to latency); the next
+            // window ends about one window length later.
+            let next_window = reset_at.is_some_and(|at| at > st.reset_at + st.window / 2);
+            if let Some(limit) = limit {
+                st.limit = limit;
+                st.learned = true;
             }
-            if let Some(remaining) = headers.remaining {
-                st.remaining = i64::from(remaining);
+            if let Some(remaining) = headers.remaining.map(i64::from) {
+                st.remaining = if relearn || next_window {
+                    // Requests still on their way are not in Discord's count yet.
+                    (remaining - st.in_flight).max(0)
+                } else {
+                    // Our count includes the requests on their way, so an older
+                    // or overtaken response must never raise it.
+                    st.remaining.min(remaining)
+                };
             }
-            if let Some(reset_after) = headers.reset_after {
-                st.window = reset_after.max(Duration::from_millis(1));
-                st.reset_at = now + st.window;
-            } else if headers.retry_after.is_some() && st.remaining <= 0 {
-                let wait = headers.retry_after.unwrap_or(Duration::from_secs(1));
-                st.window = wait.max(Duration::from_millis(1));
-                st.reset_at = now + st.window;
+            if let (Some(after), Some(reset_at)) = (headers.reset_after, reset_at) {
+                let first = headers
+                    .remaining
+                    .is_some_and(|remaining| i64::from(remaining) + 1 == st.limit);
+                let after = after.max(Duration::from_millis(1));
+                // Only a window's first response shows its full length.
+                st.window = if relearn || first {
+                    after
+                } else {
+                    st.window.max(after)
+                };
+                st.reset_at = reset_at;
+            } else if let Some(wait) = headers.retry_after
+                && st.remaining <= 0
+            {
+                st.reset_at = now + wait.max(Duration::from_millis(1));
             }
             drop(st);
             self.notify.notify_waiters();
@@ -345,7 +396,17 @@ mod in_process {
 
         fn release_one(&self) {
             let mut st = self.state.lock();
-            st.remaining += 1;
+            st.in_flight = (st.in_flight - 1).max(0);
+            st.remaining = (st.remaining + 1).min(st.limit.max(1));
+            drop(st);
+            self.notify.notify_waiters();
+        }
+
+        /// The route moved to another bucket: forget the request that found
+        /// out (if it was counted here) and send every waiter to the new one.
+        fn supersede(&self) {
+            let mut st = self.state.lock();
+            st.in_flight = (st.in_flight - 1).max(0);
             drop(st);
             self.notify.notify_waiters();
         }
@@ -481,7 +542,10 @@ mod in_process {
             }
         }
 
-        async fn take(&self, priority: RequestPriority) {
+        /// Wait for a global token and take it together with a permit from
+        /// `bucket`. If the bucket ran empty meanwhile, no token is spent and
+        /// the time to wait for the bucket is returned.
+        async fn take(&self, priority: RequestPriority, bucket: &Bucket) -> Result<(), Duration> {
             let idx = priority.index();
             {
                 self.state.lock().waiters[idx] += 1;
@@ -493,6 +557,7 @@ mod in_process {
                     let mut g = self.state.lock();
                     Self::refill_locked(self.rate, &mut g);
                     if g.tokens >= 1.0 && Self::can_take(&g, priority) {
+                        bucket.try_take()?;
                         g.tokens -= 1.0;
                         let lower_waiting = match priority {
                             RequestPriority::Critical => g.waiters[1] > 0 || g.waiters[2] > 0,
@@ -516,7 +581,7 @@ mod in_process {
                     }
                 };
                 match wait {
-                    None => return,
+                    None => return Ok(()),
                     Some(d) => {
                         let notified = self.notify.notified();
                         tokio::select! {
@@ -575,9 +640,17 @@ mod in_process {
         }
     }
 
+    /// Shard by major parameters only: routes that share a Discord bucket have
+    /// the same ones, so they must meet in one shard to share its state.
     fn shard_index(key: &RouteKey) -> usize {
         let mut hasher = DefaultHasher::new();
-        key.hash(&mut hasher);
+        (
+            key.channel_id,
+            key.guild_id,
+            key.webhook_id,
+            &key.webhook_token,
+        )
+            .hash(&mut hasher);
         // Remainder is in `0..SHARDS`, so it always fits in `usize`.
         #[allow(clippy::cast_possible_truncation)]
         {
@@ -668,14 +741,21 @@ mod in_process {
             priority: RequestPriority,
         ) -> Result<(), HttpError> {
             let key = RouteKey::from_route(route);
-            self.global_lock.wait().await;
-            if !route.global_exempt {
-                self.global_rps.take(priority).await;
-            }
             loop {
+                self.global_lock.wait().await;
                 let bucket = self.bucket_for(&key);
                 let notified = bucket.notify.notified();
-                match bucket.try_take() {
+                // Requests waiting for their own bucket must not use up (or
+                // queue for) the global limit other routes need.
+                let taken = if route.global_exempt {
+                    bucket.try_take()
+                } else {
+                    match bucket.check() {
+                        Ok(()) => self.global_rps.take(priority, &bucket).await,
+                        Err(wait) => Err(wait),
+                    }
+                };
+                match taken {
                     Ok(()) => return Ok(()),
                     Err(wait) => {
                         tokio::select! {
@@ -698,21 +778,30 @@ mod in_process {
             }
 
             let key = RouteKey::from_route(route);
-            let bucket = if let Some(hash) = parsed.bucket.clone() {
-                let shard = self.shard(&key);
-                let mut inner = shard.inner.lock();
-                inner.route_to_hash.insert(key.clone(), hash.clone());
-                inner.unknown.remove(&key);
-                let bkey = BucketKey::new(hash, &key);
-                inner
-                    .buckets
-                    .entry(bkey)
-                    .or_insert_with(Bucket::known)
-                    .clone()
-            } else {
-                self.bucket_for(&key)
+            let Some(hash) = parsed.bucket.clone() else {
+                self.bucket_for(&key).apply(&parsed, true);
+                return;
             };
-            bucket.apply(&parsed);
+            let (bucket, probe, moved, taken_here) = {
+                let mut inner = self.shard(&key).inner.lock();
+                let previous = inner.route_to_hash.insert(key.clone(), hash.clone());
+                let taken_here = previous.as_deref() == Some(&*hash);
+                let moved = previous
+                    .filter(|_| !taken_here)
+                    .and_then(|old| inner.buckets.get(&BucketKey::new(old, &key)).cloned());
+                let probe = inner.unknown.remove(&key);
+                let bucket = inner
+                    .buckets
+                    .entry(BucketKey::new(hash, &key))
+                    .or_insert_with(Bucket::known)
+                    .clone();
+                (bucket, probe, moved, taken_here)
+            };
+            bucket.apply(&parsed, taken_here);
+            // Wake requests still waiting on the bucket this route had before.
+            for old in probe.iter().chain(&moved) {
+                old.supersede();
+            }
         }
 
         fn release_inner(&self, route: &Route) {
@@ -1063,6 +1152,123 @@ mod tests {
         limiter.acquire(&a).await.unwrap();
         limiter.release(&a);
         limiter.acquire(&a).await.unwrap();
+    }
+
+    /// Grants `limiter` hands out for `route` within a few milliseconds.
+    async fn grants(limiter: &InProcessRateLimiter, route: &Route) -> u32 {
+        let mut count = 0;
+        while count < 50
+            && tokio::time::timeout(Duration::from_millis(5), limiter.acquire(route))
+                .await
+                .is_ok()
+        {
+            count += 1;
+        }
+        count
+    }
+
+    /// Waiters on the probe slept up to an hour once the bucket was known.
+    #[tokio::test(start_paused = true)]
+    async fn probe_waiters_move_to_the_known_bucket() {
+        let limiter = std::sync::Arc::new(InProcessRateLimiter::new());
+        let a = route("/channels/{channel_id}", 1);
+        limiter.acquire(&a).await.unwrap();
+        let start = Instant::now();
+        let waiters: Vec<_> = (0..3)
+            .map(|_| {
+                let (limiter, a) = (std::sync::Arc::clone(&limiter), a.clone());
+                tokio::spawn(async move { limiter.acquire(&a).await })
+            })
+            .collect();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        limiter.record(&a, &headers(5, 4, 1.0, "h"), StatusCode::OK);
+        for waiter in waiters {
+            waiter.await.unwrap().unwrap();
+        }
+        assert!(start.elapsed() < Duration::from_millis(200));
+    }
+
+    /// A response must not hand back permits of requests still on their way.
+    #[tokio::test(start_paused = true)]
+    async fn overtaken_responses_do_not_raise_remaining() {
+        let limiter = InProcessRateLimiter::new();
+        let a = route("/channels/{channel_id}", 1);
+        limiter.acquire(&a).await.unwrap();
+        limiter.record(&a, &headers(5, 4, 5.0, "h"), StatusCode::OK);
+        assert_eq!(grants(&limiter, &a).await, 4);
+        // Answers of the four, out of order.
+        for remaining in [1, 3, 0, 2] {
+            limiter.record(&a, &headers(5, remaining, 4.9, "h"), StatusCode::OK);
+            assert_eq!(grants(&limiter, &a).await, 0, "remaining {remaining}");
+        }
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert_eq!(grants(&limiter, &a).await, 5);
+    }
+
+    /// Discord starts a new window while requests are on their way.
+    #[tokio::test(start_paused = true)]
+    async fn next_window_is_adopted_minus_requests_in_flight() {
+        let limiter = InProcessRateLimiter::new();
+        let a = route("/channels/{channel_id}", 1);
+        limiter.acquire(&a).await.unwrap();
+        limiter.record(&a, &headers(5, 4, 5.0, "h"), StatusCode::OK);
+        assert_eq!(grants(&limiter, &a).await, 4);
+        tokio::time::sleep(Duration::from_millis(4_900)).await;
+        // The first of the four opened a new window; three are still out.
+        limiter.record(&a, &headers(5, 4, 5.0, "h"), StatusCode::OK);
+        assert_eq!(grants(&limiter, &a).await, 1);
+    }
+
+    /// An error page without headers must not refill a known bucket.
+    #[tokio::test(start_paused = true)]
+    async fn response_without_headers_keeps_a_known_window() {
+        let limiter = InProcessRateLimiter::new();
+        let a = route("/channels/{channel_id}", 1);
+        limiter.acquire(&a).await.unwrap();
+        limiter.record(&a, &headers(2, 1, 5.0, "h"), StatusCode::OK);
+        limiter.acquire(&a).await.unwrap();
+        limiter.record(&a, &HeaderMap::new(), StatusCode::OK);
+        assert_eq!(grants(&limiter, &a).await, 0);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn routes_of_one_bucket_share_its_state() {
+        let limiter = InProcessRateLimiter::new();
+        let routes: Vec<Route> = (0..8)
+            .map(|n| {
+                let mut r = Route::raw(format!("/channels/{{channel_id}}/r{n}"), 1u64);
+                r.method = Method::GET;
+                r
+            })
+            .collect();
+        for r in &routes {
+            limiter.acquire(r).await.unwrap();
+            limiter.record(r, &headers(9, 1, 5.0, "same"), StatusCode::OK);
+        }
+        assert_eq!(limiter.known_bucket_count(), 1);
+        limiter.acquire(&routes[0]).await.unwrap();
+        for r in &routes {
+            assert_eq!(grants(&limiter, r).await, 0, "{}", r.template());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn waiting_for_a_bucket_spends_no_global_tokens() {
+        let limiter = std::sync::Arc::new(InProcessRateLimiter::with_global_rps(10));
+        let busy = route("/channels/{channel_id}", 1);
+        limiter.acquire(&busy).await.unwrap();
+        limiter.record(&busy, &headers(5, 0, 60.0, "h"), StatusCode::OK);
+        for _ in 0..100 {
+            let (limiter, busy) = (std::sync::Arc::clone(&limiter), busy.clone());
+            tokio::spawn(async move { limiter.acquire(&busy).await });
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        let start = Instant::now();
+        for channel in 2..12 {
+            let other = route("/channels/{channel_id}", channel);
+            limiter.acquire(&other).await.unwrap();
+        }
+        assert!(start.elapsed() < Duration::from_millis(5));
     }
 
     #[tokio::test(start_paused = true)]

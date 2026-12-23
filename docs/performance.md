@@ -13,14 +13,16 @@ for every dispatch.
 
 | Payload | Size | Mean | Target (§16.1) |
 |---|---:|---:|---|
-| `MESSAGE_CREATE` | 0.6 KiB | **1.41 µs** | p99 < 50 µs |
-| `INTERACTION_CREATE` | 0.7 KiB | **1.62 µs** (was 1.82) | – |
-| `GUILD_CREATE`, 1000 members, 200 channels, 50 roles, 500 presences | 0.9 MiB | **2.89 ms** (≈ 320 MiB/s) | – |
-| Filtered `MESSAGE_CREATE` (envelope only) | 0.6 KiB | **0.36 µs** | < 5 µs |
-| Filtered `GUILD_CREATE` (envelope only) | 0.9 MiB | 0.37 ms (≈ 2.4 GiB/s) | – |
+| `MESSAGE_CREATE` | 0.6 KiB | **1.33 µs** | p99 < 50 µs |
+| `INTERACTION_CREATE` | 0.7 KiB | **1.38 µs** | – |
+| `GUILD_CREATE`, 1000 members, 200 channels, 50 roles, 500 presences | 0.9 MiB | **2.13 ms** | – |
+| Filtered event (envelope only), any size | – | **30 ns** | < 5 µs |
 
-A filtered event (not in the `EventTypeFlags`) costs only the envelope scan,
-about 8× less than parsing it.
+Measured 2026-12-23 (0.3.4). `RawEnvelope` cuts `d` out without scanning it:
+Discord sends `t`, `s` and `op` first, so `d` is the rest of the message. Other
+layouts fall back to `Envelope`. Before, every frame was scanned as a
+`RawValue`, and `serde_json` 1.0.157 validates each `RawValue` a second time
+(filtered `MESSAGE_CREATE` 0.7 µs, `GUILD_CREATE` 4.3 ms in 0.3.3).
 
 `INTERACTION_CREATE` parses `data` in one pass when `type` comes before it
 (Discord's usual key order); before, `data` was always copied into a raw
@@ -30,21 +32,18 @@ buffer and parsed a second time. The bench payload now keeps that key order.
 
 | Payload | Allocations | Bytes | Budget (§16.1) |
 |---|---:|---:|---|
-| Filtered event (envelope only) | 1 | 8 | ≤ 1 |
-| `MESSAGE_CREATE` | 6 | 1369 | ≤ 15 |
-| `INTERACTION_CREATE` | 12 (was 15) | 1881 | – |
-| `GUILD_CREATE` (1000 members) | 8503 (was 9503) | 3.0 MB | – |
+| Filtered event (envelope only) | 0 | 0 | 0 |
+| `MESSAGE_CREATE` | 6 | 1145 | ≤ 15 |
+| `INTERACTION_CREATE` | 12 | 1537 | – |
+| `GUILD_CREATE` (1000 members) | 13001 | 1.5 MB | – |
 
-The budget for filtered events was 0 in the plan. The one allocation comes
-from `serde_json` itself: it keeps an 8-byte stack while skipping a nested
-value (the same for `RawValue` and `IgnoredAny`); cordex allocates nothing
-there. Removing it would need an own JSON scanner, which is not worth 8
-bytes per event.
+`cargo xtask check` runs this bench and fails when a budget is exceeded.
 
 `User::discriminator` is a `Discriminator(u16)` instead of a string: only
 bots still have a legacy tag, everyone else sends `"0"`, which cost one
-allocation per user. `GUILD_CREATE` now allocates about 8.5 times per member
-in this (rich) fixture; the rest are names, role lists and presence objects.
+allocation per user. `GUILD_CREATE` allocates about 13 times per member
+in this (rich) fixture: names, role lists, presences, and rarely used parts that
+are boxed on purpose to keep cached entries small.
 
 ## Cache
 
@@ -53,8 +52,8 @@ in this (rich) fixture; the rest are names, role lists and presence objects.
 | Lookup member by id | **22.7 ns** | < 200 ns |
 | Lookup channel by id | **18.2 ns** | < 200 ns |
 | `update(MESSAGE_CREATE)`, everything on, 100 messages per channel | 208 ns | – |
-| `update(GUILD_CREATE)` with 1000 members, everything on | **657 µs** (was 806) | – |
-| same, with 100 other guilds (20 000 channels) cached | 668 µs (was 844) | – |
+| `update(GUILD_CREATE)` with 1000 members, everything on | **491 µs** (was 794) | – |
+| same, with 100 other guilds (20 000 channels) cached | 494 µs (was 821) | – |
 | `update(GUILD_CREATE)` with the cache off (`CacheConfig::default()`) | **8.8 ns** | – |
 
 With the cache off an event costs a few nanoseconds: the cache checks its
@@ -63,9 +62,12 @@ switches before doing any work.
 `GUILD_CREATE` inserts members and presences with one lock per map instead
 of one per entry, reserves map capacity up front, and skips scanning every
 cached channel on a guild's first `GUILD_CREATE` (it used to grow with the
-number of guilds). The "was" values are the old code measured with the
-current bench; the bench no longer times dropping the cache (the first
-baseline, 944 µs, included that).
+number of guilds). The bench does not time dropping the cache.
+
+The two `GUILD_CREATE` rows were measured on 2026-12-23 (0.3.4); "was" is 0.3.3
+on the same day. Members are stored without their user, but used to be cloned
+with it first: 1000 dropped `User` copies cost about 290 µs plus freeing them.
+`Member::without_user` leaves the user out.
 
 ## Binary size
 

@@ -1149,7 +1149,7 @@ impl InMemoryCache {
             if !guild.contains_key(&uid) && c.member_cap().is_some_and(|cap| guild.len() >= cap) {
                 (false, false)
             } else {
-                let mut member = m.clone();
+                let mut member = m.without_user();
                 member.guild_id = Some(gid);
                 strip::member(&mut member, c);
                 let is_new = guild.insert(uid, Arc::new(member)).is_none();
@@ -1194,7 +1194,7 @@ impl InMemoryCache {
                 if !guild.contains_key(&uid) && cap.is_some_and(|cap| guild.len() >= cap) {
                     continue;
                 }
-                let mut member = m.clone();
+                let mut member = m.without_user();
                 member.guild_id = Some(gid);
                 strip::member(&mut member, c);
                 if guild.insert(uid, Arc::new(member)).is_none() {

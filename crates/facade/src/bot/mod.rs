@@ -2072,14 +2072,23 @@ fn route_message(ctx: &Context, message: impl FnOnce() -> Arc<Message>) {
             && let Some((cmd_name, raw_args)) = prefix::split_command(&message.content, &prefix)
             && let Some(handler) = ctx.shared.handlers.prefix_commands.get(cmd_name.as_str())
         {
-            let pctx = PrefixContext {
-                ctx: ctx.clone(),
-                message: (*message).clone(),
-                prefix,
-                command: cmd_name.into(),
-                raw_args: raw_args.into(),
+            let raw_args = raw_args.into();
+            let run = |message: Message| {
+                let pctx = PrefixContext {
+                    ctx: ctx.clone(),
+                    message,
+                    prefix,
+                    command: cmd_name.into(),
+                    raw_args,
+                };
+                spawn_guarded("prefix_command", ctx.clone(), handler(pctx));
             };
-            spawn_guarded("prefix_command", ctx.clone(), handler(pctx));
+            if handlers.is_empty() {
+                // Nobody else needs the message: hand it over without a copy.
+                run(Arc::unwrap_or_clone(message));
+                return;
+            }
+            run(Message::clone(&message));
         }
     }
     if handlers.is_empty() {

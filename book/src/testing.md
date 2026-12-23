@@ -8,7 +8,7 @@ Add `cordex-test` under `[dev-dependencies]`:
 
 ```toml
 [dev-dependencies]
-cordex-test = "0.3.3"
+cordex-test = "0.3.4"
 ```
 
 ## Testing Commands, Components & Modals

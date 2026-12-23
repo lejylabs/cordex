@@ -71,6 +71,30 @@ impl Member {
             .or_else(|| self.user.as_ref().map(User::display_name))
     }
 
+    /// Copy without `user`. Much cheaper than a full clone when the user is
+    /// kept elsewhere, as the cache does.
+    #[must_use]
+    pub fn without_user(&self) -> Self {
+        Self {
+            guild_id: self.guild_id,
+            user: None,
+            nick: self.nick.clone(),
+            avatar: self.avatar.clone(),
+            banner: self.banner.clone(),
+            roles: self.roles.clone(),
+            joined_at: self.joined_at,
+            premium_since: self.premium_since,
+            deaf: self.deaf,
+            mute: self.mute,
+            flags: self.flags,
+            pending: self.pending,
+            permissions: self.permissions,
+            communication_disabled_until: self.communication_disabled_until,
+            avatar_decoration_data: self.avatar_decoration_data.clone(),
+            collectibles: self.collectibles.clone(),
+        }
+    }
+
     /// Whether the member is timed out at `now`.
     pub fn is_timed_out(&self, now: Timestamp) -> bool {
         self.communication_disabled_until
@@ -114,3 +138,28 @@ bitflags::bitflags! {
 }
 
 bitflags_serde_int!(MemberFlags, u64);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn without_user_drops_only_the_user() {
+        let mut member: Member = serde_json::from_str(
+            r#"{"guild_id":"1","user":{"id":"2","username":"u","discriminator":"0"},
+                "nick":"n","avatar":"a_0123456789abcdef0123456789abcdef",
+                "banner":"0123456789abcdef0123456789abcdef","roles":["3","4"],
+                "joined_at":"2020-01-01T00:00:00+00:00",
+                "premium_since":"2021-01-01T00:00:00+00:00","deaf":true,"mute":true,"flags":3,
+                "pending":true,"permissions":"8",
+                "communication_disabled_until":"2022-01-01T00:00:00+00:00",
+                "avatar_decoration_data":{"asset":"0123456789abcdef0123456789abcdef","sku_id":"5"},
+                "collectibles":{}}"#,
+        )
+        .unwrap();
+        let copy = member.without_user();
+        assert!(copy.user.is_none() && member.user.is_some());
+        member.user = None;
+        assert_eq!(copy, member);
+    }
+}

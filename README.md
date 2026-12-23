@@ -13,7 +13,7 @@ Read the full [cordex Guide][guide] (quickstart, commands, caching, migration fr
 
 ```toml
 [dependencies]
-cordex = "0.3.3"
+cordex = "0.3.4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 

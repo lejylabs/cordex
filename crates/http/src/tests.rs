@@ -310,6 +310,50 @@ async fn retries_get_on_503_not_post() {
     assert_eq!(posts.load(Ordering::SeqCst), 1);
 }
 
+/// Counts how often each permit is settled.
+#[derive(Default)]
+struct CountingLimiter {
+    acquired: AtomicU32,
+    settled: AtomicU32,
+}
+
+impl crate::RateLimiter for CountingLimiter {
+    fn acquire<'a>(&'a self, _route: &'a Route) -> crate::limiter::LimiterFuture<'a> {
+        self.acquired.fetch_add(1, Ordering::SeqCst);
+        Box::pin(std::future::ready(Ok(())))
+    }
+
+    fn record(&self, _route: &Route, _headers: &HeaderMap, _status: StatusCode) {
+        self.settled.fetch_add(1, Ordering::SeqCst);
+    }
+
+    fn release(&self, _route: &Route) {
+        self.settled.fetch_add(1, Ordering::SeqCst);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn every_permit_is_settled_once() {
+    for status in [200, 404, 500, 502, 503, 504] {
+        let limiter = Arc::new(CountingLimiter::default());
+        let client = Client::builder("t")
+            .rate_limiter(limiter.clone())
+            .transport(Arc::new(FnTransport::new(move |_| async move {
+                Ok(RawResponse {
+                    status: StatusCode::from_u16(status).unwrap(),
+                    headers: HeaderMap::new(),
+                    body: Bytes::from_static(b"{}"),
+                })
+            })))
+            .build()
+            .unwrap();
+        let _ = client.get(Route::new("/users/@me")).send().await;
+        let acquired = limiter.acquired.load(Ordering::SeqCst);
+        assert!(acquired > 0);
+        assert_eq!(limiter.settled.load(Ordering::SeqCst), acquired, "{status}");
+    }
+}
+
 #[tokio::test]
 async fn does_not_retry_500() {
     let n = Arc::new(AtomicU32::new(0));
@@ -536,6 +580,7 @@ async fn load_test_zero_avoidable_429s() {
         .build()
         .unwrap();
 
+    let start = tokio::time::Instant::now();
     let mut tasks = Vec::new();
     for channel in 1..=100u64 {
         for _ in 0..20 {
@@ -560,6 +605,12 @@ async fn load_test_zero_avoidable_429s() {
     }
 
     assert_eq!(ok, 2000);
+    // 20 messages per channel at 5 per second.
+    assert!(
+        start.elapsed() < Duration::from_secs(5),
+        "took {:?}",
+        start.elapsed()
+    );
     assert_eq!(
         avoidable.load(Ordering::SeqCst),
         0,

@@ -386,12 +386,13 @@ async fn execute(builder: RequestBuilder) -> Result<Response, HttpError> {
             Ok(raw) => raw,
         };
 
-        permit.committed = true;
-        inner.limiter.record(&route, &raw.headers, raw.status);
-        if matches!(raw.status.as_u16(), 502..=504)
-            && raw.headers.get("x-ratelimit-remaining").is_none()
+        // A gateway error without rate limit headers never reached the bucket:
+        // dropping the guard gives the permit back.
+        if !matches!(raw.status.as_u16(), 502..=504)
+            || raw.headers.contains_key("x-ratelimit-remaining")
         {
-            inner.limiter.release(&route);
+            permit.committed = true;
+            inner.limiter.record(&route, &raw.headers, raw.status);
         }
         drop(permit);
 

@@ -48,8 +48,8 @@ impl ZlibStream {
     /// is exactly one complete zlib-stream frame, inflates directly from
     /// `data` into `out` with zero intermediate copies or heap allocations.
     ///
-    /// Returns `Ok(true)` if `out` holds the single completed UTF-8 JSON
-    /// document, or `Ok(false)` if the caller should fall back to
+    /// Returns `Ok(true)` if `out` holds the single completed document (the
+    /// caller checks that it is UTF-8), or `Ok(false)` if the caller should fall back to
     /// [`Self::push`] (split frame or multiple messages in one frame).
     pub(crate) fn try_inflate_single(
         &mut self,
@@ -67,8 +67,6 @@ impl ZlibStream {
             return Err(GatewayError::zlib("compressed message exceeds size cap"));
         }
         self.inflate_into(data, out)?;
-        let _ = std::str::from_utf8(out)
-            .map_err(|_| GatewayError::zlib("decompressed payload is not UTF-8"))?;
         Ok(true)
     }
 
@@ -82,9 +80,9 @@ impl ZlibStream {
         mut f: impl FnMut(&str),
     ) -> Result<(), GatewayError> {
         if self.try_inflate_single(data, out)? {
-            if let Ok(json) = std::str::from_utf8(out) {
-                f(json);
-            }
+            let json = std::str::from_utf8(out)
+                .map_err(|_| GatewayError::zlib("decompressed payload is not UTF-8"))?;
+            f(json);
             shrink_output(out);
             return Ok(());
         }

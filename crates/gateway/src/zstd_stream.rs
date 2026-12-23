@@ -5,6 +5,9 @@ use zstd::stream::raw::{Decoder, InBuffer, Operation, OutBuffer};
 use crate::error::GatewayError;
 use crate::zlib::shrink_output;
 
+/// Free space offered to the decoder per step (at least).
+const MIN_SPARE: usize = 4096;
+
 /// One persistent zstd decompression context for the lifetime of a WebSocket
 /// connection.
 pub struct ZstdStream {
@@ -24,7 +27,8 @@ impl ZstdStream {
 
     /// Decompress one WebSocket binary message into `out` (reusing its
     /// capacity across messages). Discord sends exactly one complete gateway
-    /// payload per binary message over a single continuous zstd stream.
+    /// payload per binary message over a single continuous zstd stream. The
+    /// caller checks that `out` is UTF-8.
     pub(crate) fn decompress_into(
         &mut self,
         data: &[u8],
@@ -35,29 +39,28 @@ impl ZstdStream {
         }
         out.clear();
         let mut in_buf = InBuffer::around(data);
-        let mut scratch = [0_u8; 4096];
         loop {
-            let mut out_buf = OutBuffer::around(&mut scratch[..]);
+            // Decompress straight into the spare capacity of `out`; it grows
+            // by doubling, so a lying frame cannot reserve much memory.
+            if out.capacity() - out.len() < MIN_SPARE {
+                out.reserve(MIN_SPARE);
+            }
+            let before = out.len();
+            let mut out_buf = OutBuffer::around_pos(&mut *out, before);
             let hint = self
                 .decoder
                 .run(&mut in_buf, &mut out_buf)
                 .map_err(GatewayError::zstd)?;
-            let produced = out_buf.as_slice();
-            if !produced.is_empty() {
-                if out.len().saturating_add(produced.len()) > self.max_message {
-                    shrink_output(out);
-                    return Err(GatewayError::zstd("decompressed message exceeds size cap"));
-                }
-                out.extend_from_slice(produced);
+            if out.len() > self.max_message {
+                shrink_output(out);
+                return Err(GatewayError::zstd("decompressed message exceeds size cap"));
             }
             // Done once all input bytes of this WebSocket message are consumed
             // and the decoder no longer emits buffered output.
-            if in_buf.pos() >= data.len() && (produced.is_empty() || hint == 0) {
+            if in_buf.pos() >= data.len() && (out.len() == before || hint == 0) {
                 break;
             }
         }
-        let _ = std::str::from_utf8(out)
-            .map_err(|_| GatewayError::zstd("decompressed payload is not UTF-8"))?;
         Ok(())
     }
 }

@@ -16,13 +16,13 @@ use support as common;
 use std::hint::black_box;
 
 use cordex_model::gateway::Event;
-use cordex_model::gateway::payload::Envelope;
+use cordex_model::gateway::payload::RawEnvelope;
 use criterion::{Criterion, Throughput, criterion_group, criterion_main};
 
 /// What the gateway does per frame: envelope, then the typed event.
 fn parse_frame(frame: &str) -> Event {
-    let env = Envelope::parse(frame).expect("envelope");
-    Event::from_dispatch(env.t.as_deref().unwrap_or_default(), env.d).expect("event")
+    let env = RawEnvelope::parse(frame).expect("envelope");
+    env.event().expect("event")
 }
 
 fn bench(c: &mut Criterion) {
@@ -42,11 +42,15 @@ fn bench(c: &mut Criterion) {
     // Filtered events: only the envelope is read, `d` stays raw.
     group.throughput(Throughput::Bytes(message.len() as u64));
     group.bench_function("filtered_message_create_envelope_only", |b| {
-        b.iter(|| Envelope::parse(black_box(&message)).expect("envelope").op);
+        b.iter(|| {
+            RawEnvelope::parse(black_box(&message))
+                .expect("envelope")
+                .op
+        });
     });
     group.throughput(Throughput::Bytes(guild.len() as u64));
     group.bench_function("filtered_guild_create_envelope_only", |b| {
-        b.iter(|| Envelope::parse(black_box(&guild)).expect("envelope").op);
+        b.iter(|| RawEnvelope::parse(black_box(&guild)).expect("envelope").op);
     });
     group.finish();
 }

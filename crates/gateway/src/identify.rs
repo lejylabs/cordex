@@ -6,7 +6,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use tokio::sync::Mutex;
-use tokio::time::{Instant, sleep};
+use tokio::time::{Instant, sleep, sleep_until};
 
 use cordex_model::gateway::SessionStartLimit;
 
@@ -100,8 +100,15 @@ impl LocalIdentifyQueue {
     }
 
     async fn acquire_inner(&self, shard_id: u32) {
+        let index = (shard_id % self.max_concurrency) as usize;
+        let mut last = self.buckets[index].lock().await;
+        if let Some(granted) = *last {
+            sleep_until(granted + self.spacing).await;
+        }
+        // Last, so a shard that gives up while waiting for its bucket has not
+        // used up a session start.
         self.wait_session().await;
-        self.wait_bucket(shard_id).await;
+        *last = Some(Instant::now());
     }
 
     async fn wait_session(&self) {
@@ -137,19 +144,6 @@ impl LocalIdentifyQueue {
                 sleep(wait).await;
             }
         }
-    }
-
-    async fn wait_bucket(&self, shard_id: u32) {
-        let index = (shard_id % self.max_concurrency) as usize;
-        let mut last = self.buckets[index].lock().await;
-        if let Some(granted) = *last {
-            let earliest = granted + self.spacing;
-            let now = Instant::now();
-            if now < earliest {
-                sleep(earliest - now).await;
-            }
-        }
-        *last = Some(Instant::now());
     }
 }
 

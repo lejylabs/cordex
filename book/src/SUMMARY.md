@@ -40,6 +40,7 @@
 - [Contributing](contributing.md)
 - [Changelog](changelog.md)
   - [Unreleased](changelog/unreleased.md)
+  - [0.3.4](changelog/0.3.4.md)
   - [0.3.3](changelog/0.3.3.md)
   - [0.3.2](changelog/0.3.2.md)
   - [0.3.1](changelog/0.3.1.md)

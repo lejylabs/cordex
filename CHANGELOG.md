@@ -6,6 +6,30 @@ All notable changes are listed here. The project follows
 
 ## Unreleased
 
+## 0.3.4 - 2026-12-23
+
+- **Rate limiter fixes (`cordex-http`):**
+  - Fixed requests hanging for up to an hour: when several requests were sent at once on a route whose bucket was not known yet, only the first one went out and the others were not woken by its response.
+  - Routes that share a Discord bucket now share its state. They were tracked separately before, which caused avoidable 429s.
+  - Responses that arrive late or out of order no longer raise `remaining` while other requests are on their way, and a response without rate limit headers no longer refills a known bucket.
+  - Requests waiting for their own bucket no longer use up the global 50 requests/second limit of other routes.
+- **Gateway fixes (`cordex-gateway`):**
+  - Shards keep sending heartbeats while they wait for their turn to identify. Before, a shard that waited longer than the heartbeat interval (about the 9th shard with `max_concurrency` 1) stayed silent, so Discord could drop the connection and the turn was wasted. Closing a shard no longer waits for the turn either.
+  - Commands sent before Identify are held back until it was sent; Discord closes the connection otherwise.
+  - A shard that gives up while waiting for its identify bucket no longer uses up a session start.
+- **Performance:**
+  - `cordex-model`: added `RawEnvelope` and `Event::from_dispatch_str`, which cut out `d` without scanning it. Filtered events cost about 30 ns and no allocation, whatever their size (0.7 µs and 2 allocations in 0.3.3). `Envelope` is unchanged.
+  - `cordex-model`: `GUILD_CREATE` is read about twice as fast (4.3 → 2.1 ms for 1000 members), `MESSAGE_CREATE` and `INTERACTION_CREATE` about 35-40 % faster. This also undoes the slowdown from `serde_json` 1.0.157, which validates every `RawValue` a second time.
+  - `cordex-cache`: `GUILD_CREATE` updates are about 40 % faster (0.82 → 0.49 ms for 1000 members): members are no longer copied together with their user, which was then thrown away. Added `Member::without_user`.
+  - `cordex-gateway`: compressed frames are no longer copied after receiving, UTF-8 is checked once instead of twice, and `zstd-stream` decompresses straight into the output buffer.
+  - `cordex-http`: idle connections are kept for 5 minutes instead of 30 seconds, which saves a new TLS handshake (about 110 ms) on the first request after a quiet phase.
+  - `cordex`: a prefix command no longer copies the message when there is no `on_message` handler.
+- **Discord API:**
+  - Pinned `discord-api-docs@71a85c22028a` (#15). No model, endpoint or event changes; API coverage stays at 2144/2144 (100.0%).
+- **Dependencies & Housekeeping:**
+  - Updated `tokio` to `1.55.0`, `zlib-rs` to `0.6.10`, and further `Cargo.lock` versions.
+  - `cargo xtask check` now fails when an allocation budget is exceeded.
+
 ## 0.3.3 - 2026-12-18
 
 - **Discord API (`cordex-model`):**

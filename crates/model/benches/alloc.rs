@@ -15,7 +15,7 @@ mod support;
 use support as common;
 
 use cordex_model::gateway::Event;
-use cordex_model::gateway::payload::Envelope;
+use cordex_model::gateway::payload::RawEnvelope;
 
 #[global_allocator]
 static ALLOC: dhat::Alloc = dhat::Alloc;
@@ -34,8 +34,8 @@ fn measure<T>(mut f: impl FnMut() -> T) -> (u64, u64) {
 }
 
 fn parse(frame: &str) -> Event {
-    let env = Envelope::parse(frame).expect("envelope");
-    Event::from_dispatch(env.t.as_deref().unwrap_or_default(), env.d).expect("event")
+    let env = RawEnvelope::parse(frame).expect("envelope");
+    env.event().expect("event")
 }
 
 fn main() {
@@ -47,8 +47,8 @@ fn main() {
     let rows = [
         (
             "filtered event (envelope only)",
-            measure(|| Envelope::parse(&guild).map(|e| e.op)),
-            Some(1),
+            measure(|| RawEnvelope::parse(&guild).map(|e| e.op)),
+            Some(0),
         ),
         ("MESSAGE_CREATE", measure(|| parse(&message)), Some(15)),
         ("INTERACTION_CREATE", measure(|| parse(&interaction)), None),

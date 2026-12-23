@@ -5,7 +5,7 @@ resolver = "3"
 members = ["crates/*", "xtask"]
 
 [workspace.package]
-version = "0.3.3"
+version = "0.3.4"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT OR Apache-2.0"
@@ -19,19 +19,14 @@ categories = ["api-bindings", "asynchronous", "network-programming"]
 
 [workspace.dependencies]
 # Internal crates.
-cordex-model = { version = "0.3.3", path = "crates/model" }
-cordex-http = { version = "0.3.3", path = "crates/http", default-features = false }
-cordex-gateway = { version = "0.3.3", path = "crates/gateway" }
-cordex-cache = { version = "0.3.3", path = "crates/cache" }
-cordex-interactions = { version = "0.3.3", path = "crates/interactions" }
-cordex-macros = { version = "0.3.3", path = "crates/macros" }
-cordex-voice = { version = "0.3.3", path = "crates/voice", default-features = false }
-cordex-lavalink = { version = "0.3.3", path = "crates/lavalink" }
-
-# External crates (PLAN.md §3), approved 2026-11-22. Newest versions the
-# 3-day rule allowed on that day, `default-features = false`, only the
-# features we need. Crates opt in with `name.workspace = true` in the phase
-# that needs them (unused dependencies make cargo warn).
+cordex-model = { version = "0.3.4", path = "crates/model" }
+cordex-http = { version = "0.3.4", path = "crates/http", default-features = false }
+cordex-gateway = { version = "0.3.4", path = "crates/gateway" }
+cordex-cache = { version = "0.3.4", path = "crates/cache" }
+cordex-interactions = { version = "0.3.4", path = "crates/interactions" }
+cordex-macros = { version = "0.3.4", path = "crates/macros" }
+cordex-voice = { version = "0.3.4", path = "crates/voice", default-features = false }
+cordex-lavalink = { version = "0.3.4", path = "crates/lavalink" }
 
 # Models and errors (Phase 1)
 serde = { version = "1.0.230", default-features = false, features = ["std", "derive"] }
@@ -41,7 +36,7 @@ thiserror = { version = "2.0.21", default-features = false, features = ["std"] }
 time = { version = "0.3.55", default-features = false, features = ["std", "parsing", "formatting"] }
 
 # Runtime, REST and TLS (Phase 2); TLS via aws-lc-rs and system roots, as in backend-rs
-tokio = { version = "1.54.2", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
+tokio = { version = "1.55.0", default-features = false, features = ["rt", "net", "time", "sync", "macros"] }
 bytes = { version = "1.12.2", default-features = false, features = ["std"] }
 http = { version = "1.6.0", default-features = false, features = ["std"] }
 hyper = { version = "1.13.1", default-features = false, features = ["client", "server", "http1"] }
