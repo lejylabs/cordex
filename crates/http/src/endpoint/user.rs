@@ -49,7 +49,7 @@ impl Client {
         }
     }
 
-    /// `POST /users/@me/channels` â€” open a DM.
+    /// `POST /users/@me/channels` — open a DM.
     pub fn create_dm(
         &self,
         recipient_id: Id<UserMarker>,

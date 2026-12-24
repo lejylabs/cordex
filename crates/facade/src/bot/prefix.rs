@@ -1,15 +1,17 @@
 //! Prefix / text-command framework (`!ping`, `?ban @user reason`, etc.).
 
+use std::fmt::Write as _;
 use std::ops::Deref;
 use std::str::FromStr;
+use std::time::Duration;
 
 use cordex_interactions::Reply;
 use cordex_model::id::{ChannelId, GuildId, RoleId, UserId};
-use cordex_model::message::Message;
+use cordex_model::message::{AllowedMentions, Message};
 use cordex_model::user::User;
 
 use super::context::Context;
-use crate::Result;
+use crate::{Error, Result};
 
 /// Zero-copy parser over the arguments following a prefix command name.
 ///
@@ -17,13 +19,18 @@ use crate::Result;
 #[derive(Debug, Clone)]
 pub struct PrefixArgs<'a> {
     rest: &'a str,
+    /// Shown with errors about missing or wrong arguments.
+    usage: Option<&'a str>,
 }
 
 impl<'a> PrefixArgs<'a> {
     /// Create a new argument parser from the raw text after the command name.
     #[must_use]
     pub fn new(raw: &'a str) -> Self {
-        Self { rest: raw.trim() }
+        Self {
+            rest: raw.trim(),
+            usage: None,
+        }
     }
 
     /// Remaining unparsed argument string.
@@ -72,36 +79,286 @@ impl<'a> PrefixArgs<'a> {
     /// Take the next token and parse a Discord user mention (`<@123>`, `<@!123>`)
     /// or raw snowflake into a [`UserId`].
     pub fn next_user_id(&mut self) -> Option<UserId> {
-        let raw = self.next_str()?;
-        let digits = raw
-            .strip_prefix("<@!")
-            .or_else(|| raw.strip_prefix("<@"))
-            .and_then(|s| s.strip_suffix('>'))
-            .unwrap_or(raw);
-        digits.parse::<u64>().ok().and_then(UserId::new)
+        self.next_str().and_then(UserId::parse_arg)
     }
 
     /// Take the next token and parse a Discord channel mention (`<#123>`) or
     /// raw snowflake into a [`ChannelId`].
     pub fn next_channel_id(&mut self) -> Option<ChannelId> {
-        let raw = self.next_str()?;
-        let digits = raw
-            .strip_prefix("<#")
-            .and_then(|s| s.strip_suffix('>'))
-            .unwrap_or(raw);
-        digits.parse::<u64>().ok().and_then(ChannelId::new)
+        self.next_str().and_then(ChannelId::parse_arg)
     }
 
     /// Take the next token and parse a Discord role mention (`<@&123>`) or
     /// raw snowflake into a [`RoleId`].
     pub fn next_role_id(&mut self) -> Option<RoleId> {
-        let raw = self.next_str()?;
-        let digits = raw
-            .strip_prefix("<@&")
-            .and_then(|s| s.strip_suffix('>'))
-            .unwrap_or(raw);
-        digits.parse::<u64>().ok().and_then(RoleId::new)
+        self.next_str().and_then(RoleId::parse_arg)
     }
+
+    /// Take the next argument as `T`. If it is missing or not a `T`, the
+    /// error tells the user what `name` should be.
+    ///
+    /// ```
+    /// use cordex::prelude::*;
+    ///
+    /// let mut args = PrefixArgs::new("<@42> 7 spamming links");
+    /// assert_eq!(args.required::<UserId>("user")?.get(), 42);
+    /// assert_eq!(args.optional::<u8>("days")?, Some(7));
+    /// assert_eq!(args.required_rest("reason")?, "spamming links");
+    ///
+    /// let err = args.required::<u8>("days").unwrap_err();
+    /// assert_eq!(err.to_string(), "`days` is missing.");
+    /// # Ok::<(), cordex::Error>(())
+    /// ```
+    pub fn required<T: PrefixArg>(&mut self, name: &str) -> Result<T> {
+        self.optional(name)?
+            .ok_or_else(|| self.error(format!("`{name}` is missing.")))
+    }
+
+    /// Take the next argument as `T`, or `None` if there is none left. An
+    /// argument that is not a `T` is an error and is not consumed.
+    pub fn optional<T: PrefixArg>(&mut self, name: &str) -> Result<Option<T>> {
+        let mut ahead = self.clone();
+        let Some(raw) = ahead.next_str() else {
+            return Ok(None);
+        };
+        let value = T::parse_arg(raw)
+            .ok_or_else(|| self.error(format!("`{name}` must be {}.", T::expected())))?;
+        *self = ahead;
+        Ok(Some(value))
+    }
+
+    /// Take everything that is left; an error if that is nothing.
+    pub fn required_rest(&mut self, name: &str) -> Result<&'a str> {
+        let rest = std::mem::take(&mut self.rest).trim();
+        if rest.is_empty() {
+            return Err(self.error(format!("`{name}` is missing.")));
+        }
+        Ok(rest)
+    }
+
+    fn error(&self, mut message: String) -> Error {
+        if let Some(usage) = self.usage {
+            let _ = write!(message, "\nUsage: `{usage}`");
+        }
+        Error::user(message)
+    }
+}
+
+/// Type readable from one text-command argument, for
+/// [`PrefixArgs::required`] and [`PrefixArgs::optional`].
+pub trait PrefixArg: Sized {
+    /// Parse one argument (quotes already removed).
+    fn parse_arg(raw: &str) -> Option<Self>;
+
+    /// What the user should enter, to complete "`name` must be …".
+    fn expected() -> String;
+}
+
+impl PrefixArg for String {
+    fn parse_arg(raw: &str) -> Option<Self> {
+        Some(raw.to_owned())
+    }
+
+    fn expected() -> String {
+        "text".to_owned()
+    }
+}
+
+macro_rules! integer_args {
+    ($($ty:ty),+) => {$(
+        impl PrefixArg for $ty {
+            fn parse_arg(raw: &str) -> Option<Self> {
+                raw.parse().ok()
+            }
+
+            fn expected() -> String {
+                format!("a whole number from {} to {}", <$ty>::MIN, <$ty>::MAX)
+            }
+        }
+    )+};
+}
+
+integer_args!(u8, u16, u32, u64, usize, i8, i16, i32, i64);
+
+impl PrefixArg for f64 {
+    fn parse_arg(raw: &str) -> Option<Self> {
+        raw.parse().ok().filter(|n: &Self| n.is_finite())
+    }
+
+    fn expected() -> String {
+        "a number".to_owned()
+    }
+}
+
+impl PrefixArg for bool {
+    fn parse_arg(raw: &str) -> Option<Self> {
+        match raw.to_ascii_lowercase().as_str() {
+            "yes" | "true" | "on" | "1" => Some(true),
+            "no" | "false" | "off" | "0" => Some(false),
+            _ => None,
+        }
+    }
+
+    fn expected() -> String {
+        "`yes` or `no`".to_owned()
+    }
+}
+
+impl PrefixArg for Duration {
+    fn parse_arg(raw: &str) -> Option<Self> {
+        cordex_model::parse_duration(raw)
+    }
+
+    fn expected() -> String {
+        "a duration such as `30s`, `10m` or `1h30m`".to_owned()
+    }
+}
+
+/// ID from a mention (`<@123>` with `open = "<@"`) or plain digits.
+fn mention_or_id<T>(raw: &str, open: &[&str]) -> Option<cordex_model::Id<T>> {
+    let digits = open
+        .iter()
+        .find_map(|open| raw.strip_prefix(open))
+        .and_then(|rest| rest.strip_suffix('>'))
+        .unwrap_or(raw);
+    digits.parse::<u64>().ok().and_then(cordex_model::Id::new)
+}
+
+macro_rules! id_args {
+    ($($ty:ty, $open:expr, $expected:literal;)+) => {$(
+        impl PrefixArg for $ty {
+            fn parse_arg(raw: &str) -> Option<Self> {
+                mention_or_id(raw, &$open)
+            }
+
+            fn expected() -> String {
+                $expected.to_owned()
+            }
+        }
+    )+};
+}
+
+id_args! {
+    UserId, ["<@!", "<@"], "a user (mention or ID)";
+    ChannelId, ["<#"], "a channel (mention or ID)";
+    RoleId, ["<@&"], "a role (mention or ID)";
+}
+
+/// Name, aliases and help text of a text command, for
+/// [`Bot::prefix_command_with`](super::Bot::prefix_command_with).
+///
+/// ```no_run
+/// use cordex::prelude::*;
+///
+/// # fn wire(bot: Bot) -> Bot {
+/// bot.prefix("!")
+///     .prefix_help("help")
+///     .prefix_command_with(
+///         PrefixCommand::new("ban")
+///             .alias("b")
+///             .description("Bans a user")
+///             .usage("<user> [reason]"),
+///         |ctx: PrefixContext| async move {
+///             let mut args = ctx.args();
+///             let user: UserId = args.required("user")?;
+///             ctx.reply(format!("Banned {}.", user.mention())).await?;
+///             Ok(())
+///         },
+///     )
+/// # }
+/// ```
+#[derive(Debug, Clone)]
+#[must_use = "pass it to `Bot::prefix_command_with`"]
+pub struct PrefixCommand {
+    pub(super) name: Box<str>,
+    pub(super) aliases: Vec<Box<str>>,
+    description: Box<str>,
+    usage: Box<str>,
+    hidden: bool,
+}
+
+impl PrefixCommand {
+    /// Command `name` (case-insensitive).
+    pub fn new(name: impl AsRef<str>) -> Self {
+        Self {
+            name: name.as_ref().to_lowercase().into(),
+            aliases: Vec::new(),
+            description: Box::default(),
+            usage: Box::default(),
+            hidden: false,
+        }
+    }
+
+    /// Another name for the command. A command with exactly that name wins.
+    pub fn alias(mut self, alias: impl AsRef<str>) -> Self {
+        self.aliases.push(alias.as_ref().to_lowercase().into());
+        self
+    }
+
+    /// Short text for the help command.
+    pub fn description(mut self, description: impl Into<Box<str>>) -> Self {
+        self.description = description.into();
+        self
+    }
+
+    /// Arguments, e.g. `"<user> [reason]"`; shown by the help command and
+    /// when an argument is missing or wrong.
+    pub fn usage(mut self, usage: impl Into<Box<str>>) -> Self {
+        self.usage = usage.into();
+        self
+    }
+
+    /// Leave the command out of the help list.
+    pub fn hidden(mut self) -> Self {
+        self.hidden = true;
+        self
+    }
+
+    /// `!ban <user> [reason]`
+    fn synopsis(&self, prefix: &str) -> String {
+        let mut text = format!("{prefix}{}", self.name);
+        if !self.usage.is_empty() {
+            text.push(' ');
+            text.push_str(&self.usage);
+        }
+        text
+    }
+
+    /// Synopsis for error messages, if a usage was given.
+    pub(super) fn usage_line(&self, prefix: &str) -> Option<Box<str>> {
+        (!self.usage.is_empty()).then(|| self.synopsis(prefix).into())
+    }
+}
+
+/// Answer of the command registered with `Bot::prefix_help`.
+pub(super) async fn help(ctx: PrefixContext) -> Result<()> {
+    let handlers = &ctx.ctx.shared.handlers;
+    let mut text = String::new();
+    if let Some(name) = ctx.args().next_str() {
+        let command = handlers
+            .prefix_command_info(&name.to_lowercase())
+            .ok_or_else(|| Error::user("There is no such command."))?;
+        let _ = write!(text, "`{}`", command.synopsis(&ctx.prefix));
+        if !command.description.is_empty() {
+            let _ = write!(text, "\n{}", command.description);
+        }
+        if !command.aliases.is_empty() {
+            let _ = write!(text, "\nAlso: `{}`", command.aliases.join("`, `"));
+        }
+    } else {
+        for command in handlers.prefix_infos.values().filter(|c| !c.hidden) {
+            let _ = write!(text, "`{}`", command.synopsis(&ctx.prefix));
+            if !command.description.is_empty() {
+                let _ = write!(text, ": {}", command.description);
+            }
+            text.push('\n');
+        }
+    }
+    for part in cordex_model::split_message_2000(text.trim_end()) {
+        ctx.reply(Reply::new(part).allowed_mentions(AllowedMentions::none()))
+            .await?;
+    }
+    Ok(())
 }
 
 /// Context passed to a prefix/text command handler registered via
@@ -112,6 +369,7 @@ pub struct PrefixContext {
     pub(crate) prefix: Box<str>,
     pub(crate) command: Box<str>,
     pub(crate) raw_args: Box<str>,
+    pub(crate) usage: Option<Box<str>>,
 }
 
 impl Deref for PrefixContext {
@@ -135,7 +393,7 @@ impl PrefixContext {
         &self.prefix
     }
 
-    /// Matched command name (lowercased).
+    /// Command name (lowercased); the main name if an alias was used.
     #[must_use]
     pub fn command_name(&self) -> &str {
         &self.command
@@ -150,7 +408,10 @@ impl PrefixContext {
     /// Zero-copy argument parser over [`raw_args`](Self::raw_args).
     #[must_use]
     pub fn args(&self) -> PrefixArgs<'_> {
-        PrefixArgs::new(&self.raw_args)
+        PrefixArgs {
+            usage: self.usage.as_deref(),
+            ..PrefixArgs::new(&self.raw_args)
+        }
     }
 
     /// Message author.
@@ -203,6 +464,32 @@ mod tests {
         assert_eq!(args.next_channel_id().map(ChannelId::get), Some(999));
         assert_eq!(args.next_role_id().map(RoleId::get), Some(777));
         assert_eq!(args.rest(), "trailing text");
+    }
+
+    #[test]
+    fn typed_arguments_explain_what_is_wrong() {
+        let mut args = PrefixArgs {
+            usage: Some("!mute <user> <time>"),
+            ..PrefixArgs::new("<@5> soon")
+        };
+        assert_eq!(args.required::<UserId>("user").unwrap().get(), 5);
+        let err = args.required::<Duration>("time").unwrap_err().to_string();
+        assert!(err.starts_with("`time` must be a duration"), "{err}");
+        assert!(err.ends_with("Usage: `!mute <user> <time>`"), "{err}");
+        // The bad argument is still there.
+        assert_eq!(args.rest(), "soon");
+        assert_eq!(args.required_rest("time").unwrap(), "soon");
+        assert_eq!(args.optional::<u8>("days").unwrap(), None);
+        assert!(args.required_rest("reason").is_err());
+
+        let err = PrefixArgs::new("300").required::<u8>("days").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "`days` must be a whole number from 0 to 255."
+        );
+        assert_eq!(bool::parse_arg("ON"), Some(true));
+        assert_eq!(f64::parse_arg("inf"), None);
+        assert_eq!(UserId::parse_arg("<@&5>"), None);
     }
 
     #[test]

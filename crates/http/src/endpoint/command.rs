@@ -115,14 +115,12 @@ impl CommandPayload {
     fn validate(&self) -> Result<(), Box<str>> {
         let n = self.name.chars().count();
         if !(1..=32).contains(&n) {
-            return Err(format!("command name is {n} characters; must be 1â€“32").into());
+            return Err(format!("command name is {n} characters; must be 1–32").into());
         }
         if self.kind == Some(CommandType::ChatInput) {
             let d = self.description.chars().count();
             if !(1..=100).contains(&d) {
-                return Err(
-                    format!("command description is {d} characters; must be 1â€“100").into(),
-                );
+                return Err(format!("command description is {d} characters; must be 1–100").into());
             }
         }
         Ok(())

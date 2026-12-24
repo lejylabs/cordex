@@ -199,7 +199,7 @@ macro_rules! followup_setters {
                 self
             }
 
-            /// Message flags (`EPHEMERAL`, Ã¢â‚¬Â¦).
+            /// Message flags (`EPHEMERAL`, …).
             #[must_use]
             pub fn flags(mut self, flags: MessageFlags) -> Self {
                 self.body.flags = Some(flags);

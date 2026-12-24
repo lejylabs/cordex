@@ -54,7 +54,9 @@ mod cooldown;
 mod health;
 mod middleware;
 mod module;
+mod paginate;
 mod prefix;
+mod rules;
 mod scheduler;
 mod sync;
 
@@ -64,11 +66,13 @@ pub use health::CacheHealth;
 pub use health::{HealthSnapshot, ShardHealth};
 pub use middleware::Next;
 pub use module::BotModule;
-pub use prefix::{PrefixArgs, PrefixContext};
+pub use paginate::Paginator;
+pub use prefix::{PrefixArg, PrefixArgs, PrefixCommand, PrefixContext};
+pub use rules::CommandRules;
 pub use scheduler::{SchedulerHandle, ShutdownToken};
 
 use std::any::{Any, TypeId};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
 use std::pin::Pin;
@@ -79,20 +83,23 @@ use std::time::Duration;
 
 use cordex_gateway::{CloseMode, EventTypeFlags, ManagerEvent, ShardId, ShardManager, Standby};
 use cordex_http::{Client, Route};
-use cordex_interactions::handle::{DEFAULT_AUTO_DEFER, ResponseState};
-use cordex_interactions::{Command, InteractionHandle, Reply};
+use cordex_interactions::handle::DEFAULT_AUTO_DEFER;
+use cordex_interactions::{Command, CustomId, InteractionHandle, Reply};
 use cordex_model::Message;
 use cordex_model::gateway::Intents;
 use cordex_model::gateway::event::{Event, Ready};
 use cordex_model::id::Id;
-use cordex_model::id::marker::{ApplicationMarker, GuildMarker, UserMarker};
+use cordex_model::id::marker::{ApplicationMarker, ChannelMarker, GuildMarker, UserMarker};
 use cordex_model::interaction::{Interaction, InteractionData, InteractionType};
 use cordex_model::message::AllowedMentions;
 
 pub use context::{
     AutocompleteContext, ButtonClicks, CollectorEndReason, CommandContext, ComponentContext,
-    Context, EventCollector, EventContext, MessageContext, ModalContext, ReadyContext,
+    Context, EventCollector, EventContext, InteractionErrorContext, MessageContext, ModalContext,
+    ReadyContext,
 };
+
+use tracing::Instrument;
 
 use crate::{Error, Result};
 
@@ -102,6 +109,9 @@ type ErrorHandler =
     Arc<dyn Fn(Context, Error) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 type BeforeCommand =
     Arc<dyn Fn(CommandContext) -> Pin<Box<dyn Future<Output = Result<bool>> + Send>> + Send + Sync>;
+type InteractionErrorHandler =
+    Arc<dyn Fn(InteractionErrorContext, Error) -> BoxFuture + Send + Sync>;
+type ErrorText = Arc<dyn Fn(&Error, Option<&str>) -> Option<String> + Send + Sync>;
 type CooldownMessage = Arc<dyn Fn(Duration) -> String + Send + Sync>;
 type DynamicPrefix = Arc<dyn Fn(&Message) -> Option<Box<str>> + Send + Sync>;
 type RouteParams = Box<[(Box<str>, Box<str>)]>;
@@ -130,6 +140,22 @@ fn wrap_with_guards(
             handler(ctx).await
         })
     })
+}
+
+/// Read the typed `custom_id` before calling `handler`.
+fn typed<C: 'static, I, F, Fut>(
+    custom_id: fn(&C) -> &str,
+    handler: F,
+) -> impl Fn(C) -> BoxFuture + Send + Sync + 'static
+where
+    I: CustomId,
+    F: Fn(C, I) -> Fut + Send + Sync + 'static,
+    Fut: Future<Output = Result<()>> + Send + 'static,
+{
+    move |ctx| match I::from_custom_id(custom_id(&ctx)) {
+        Ok(id) => Box::pin(handler(ctx, id)),
+        Err(error) => Box::pin(std::future::ready(Err(error.into()))),
+    }
 }
 
 struct PrefixRoute<C> {
@@ -227,6 +253,10 @@ struct Handlers {
     prefixes: Vec<Box<str>>,
     dynamic_prefix: Option<DynamicPrefix>,
     prefix_commands: HashMap<Box<str>, Handler<PrefixContext>>,
+    /// Help texts, by name.
+    prefix_infos: BTreeMap<Box<str>, PrefixCommand>,
+    /// Alias to name.
+    prefix_aliases: HashMap<Box<str>, Box<str>>,
     message: Vec<Handler<MessageContext>>,
     ready: Vec<Handler<ReadyContext>>,
     event: Vec<Handler<EventContext>>,
@@ -273,13 +303,33 @@ struct Handlers {
     around_command: Vec<middleware::AroundCommand>,
     scheduled: Vec<scheduler::ScheduledTask>,
     on_error: Option<ErrorHandler>,
+    on_interaction_error: Option<InteractionErrorHandler>,
+    error_text: Option<ErrorText>,
 }
 
 impl Handlers {
+    fn add_prefix_command(&mut self, command: PrefixCommand, handler: Handler<PrefixContext>) {
+        for alias in &command.aliases {
+            self.prefix_aliases
+                .insert(alias.clone(), command.name.clone());
+        }
+        self.prefix_commands.insert(command.name.clone(), handler);
+        self.prefix_infos.insert(command.name.clone(), command);
+    }
+
+    /// Text command by name, or else by alias.
+    fn prefix_command_info(&self, name: &str) -> Option<&PrefixCommand> {
+        self.prefix_infos
+            .get(name)
+            .or_else(|| self.prefix_infos.get(self.prefix_aliases.get(name)?))
+    }
+
     fn merge(&mut self, other: Self) {
         self.commands.extend(other.commands);
         self.command_cooldowns.extend(other.command_cooldowns);
         self.prefix_commands.extend(other.prefix_commands);
+        self.prefix_infos.extend(other.prefix_infos);
+        self.prefix_aliases.extend(other.prefix_aliases);
         self.autocomplete.extend(other.autocomplete);
         self.components.extend(other.components);
         self.component_prefixes.extend(other.component_prefixes);
@@ -636,6 +686,10 @@ impl Bot {
 
     /// Ephemeral message sent when a handler fails or panics before
     /// answering its interaction; `None` sends nothing.
+    ///
+    /// Failed guards (missing permission, server only, …) explain themselves
+    /// as long as this is the default message; [`error_text`](Self::error_text)
+    /// sets their texts. [`Error::user`] texts are always sent.
     pub fn error_message(mut self, message: Option<&str>) -> Self {
         self.error_message = message.map(Into::into);
         self
@@ -693,6 +747,58 @@ impl Bot {
         self
     }
 
+    /// Hook for failed commands, components, modals and autocomplete, with
+    /// access to the interaction; runs instead of [`on_error`](Self::on_error),
+    /// which still gets every other error.
+    ///
+    /// Use [`InteractionErrorContext::answer`] to tell the user. If the hook
+    /// sends nothing, the usual error message follows.
+    ///
+    /// ```no_run
+    /// use cordex::prelude::*;
+    ///
+    /// # fn wire(bot: Bot) -> Bot {
+    /// bot.on_interaction_error(|ctx: InteractionErrorContext, err| async move {
+    ///     if err.is_user_error() {
+    ///         return Ok(()); // the usual message explains it
+    ///     }
+    ///     eprintln!("/{} failed: {err}", ctx.name());
+    ///     ctx.answer("That did not work, we are looking into it.").await
+    /// })
+    /// # }
+    /// ```
+    pub fn on_interaction_error<F, Fut>(mut self, handler: F) -> Self
+    where
+        F: Fn(InteractionErrorContext, Error) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.handlers.on_interaction_error =
+            Some(Arc::new(move |ctx, err| Box::pin(handler(ctx, err))));
+        self
+    }
+
+    /// Choose or translate the text users get for an error. Called with the
+    /// error and the user's Discord locale (`None` for text commands);
+    /// `None` keeps the default text.
+    ///
+    /// ```no_run
+    /// use cordex::prelude::*;
+    ///
+    /// # fn wire(bot: Bot) -> Bot {
+    /// bot.error_text(|err, locale| match (err, locale) {
+    ///     (cordex::Error::GuildOnly, Some("de")) => Some("Das geht nur auf einem Server.".into()),
+    ///     _ => None,
+    /// })
+    /// # }
+    /// ```
+    pub fn error_text<F>(mut self, text: F) -> Self
+    where
+        F: Fn(&Error, Option<&str>) -> Option<String> + Send + Sync + 'static,
+    {
+        self.handlers.error_text = Some(Arc::new(text));
+        self
+    }
+
     /// Hook run before every slash, user or message command handler.
     /// Return `Ok(true)` to proceed with the command, or `Ok(false)` to stop
     /// (for cooldowns, maintenance mode, blacklists, or logging). Multiple
@@ -744,6 +850,21 @@ impl Bot {
             .command_cooldowns
             .insert(name, cooldown::CommandCooldown { duration, scope });
         self.command(command, handler)
+    }
+
+    /// Register a command with checks, a cooldown or a concurrency limit; see
+    /// [`CommandRules`].
+    pub fn command_with<F, Fut>(mut self, command: Command, rules: CommandRules, handler: F) -> Self
+    where
+        F: Fn(CommandContext) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        let name: Box<str> = command.name().into();
+        self = self.command(command, handler);
+        if let Some(handler) = self.handlers.commands.get_mut(&name) {
+            *handler = rules.wrap(Arc::clone(handler));
+        }
+        self
     }
 
     /// Shortcut for registering a slash command without options.
@@ -863,6 +984,62 @@ impl Bot {
         self.on_component_pattern(pattern, handler)
     }
 
+    /// Handler for buttons and select menus built with a typed [`CustomId`].
+    /// Ids that no longer fit the struct end with [`Error::CustomId`].
+    ///
+    /// ```no_run
+    /// use cordex::prelude::*;
+    ///
+    /// // With the `macros` feature:
+    /// // #[derive(CustomId)]
+    /// // #[custom_id(prefix = "unban")]
+    /// struct Unban {
+    ///     user: UserId,
+    /// }
+    /// # impl CustomId for Unban {
+    /// #     const PREFIX: &'static str = "unban";
+    /// #     fn to_fields(&self) -> Vec<String> { vec![self.user.to_field()] }
+    /// #     fn from_fields(fields: &[&str]) -> Option<Self> {
+    /// #         Some(Self { user: CustomIdField::from_field(fields.first()?)? })
+    /// #     }
+    /// # }
+    ///
+    /// // Button::danger(Unban { user }.to_custom_id()?, "Unban")
+    /// # fn wire(bot: Bot) -> Bot {
+    /// bot.on_typed_button(|ctx: ComponentContext, id: Unban| async move {
+    ///     ctx.update(format!("Unbanned {}.", id.user.mention())).await
+    /// })
+    /// # }
+    /// ```
+    pub fn on_typed_component<I, F, Fut>(self, handler: F) -> Self
+    where
+        I: CustomId,
+        F: Fn(ComponentContext, I) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.on_component(I::PREFIX, typed(ComponentContext::custom_id, handler))
+    }
+
+    /// Alias of [`on_typed_component`](Self::on_typed_component) for buttons.
+    pub fn on_typed_button<I, F, Fut>(self, handler: F) -> Self
+    where
+        I: CustomId,
+        F: Fn(ComponentContext, I) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.on_component(I::PREFIX, typed(ComponentContext::custom_id, handler))
+    }
+
+    /// Like [`on_typed_component`](Self::on_typed_component), for modals.
+    pub fn on_typed_modal<I, F, Fut>(self, handler: F) -> Self
+    where
+        I: CustomId,
+        F: Fn(ModalContext, I) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.on_modal(I::PREFIX, typed(ModalContext::custom_id, handler))
+    }
+
     /// Handler for submitted modals with this `custom_id` (same `:` rule
     /// as [`on_component`](Self::on_component)).
     pub fn on_modal<F, Fut>(mut self, custom_id: &str, handler: F) -> Self
@@ -947,17 +1124,36 @@ impl Bot {
     ///
     /// Automatically enables `GUILD_MESSAGES`, `DIRECT_MESSAGES`, and
     /// `MESSAGE_CONTENT` intents.
-    pub fn prefix_command<F, Fut>(mut self, name: &str, handler: F) -> Self
+    pub fn prefix_command<F, Fut>(self, name: &str, handler: F) -> Self
     where
         F: Fn(PrefixContext) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        self.handlers
-            .prefix_commands
-            .insert(name.to_lowercase().into(), boxed(handler));
+        self.prefix_command_with(PrefixCommand::new(name), handler)
+    }
+
+    /// Like [`prefix_command`](Self::prefix_command), with aliases and texts
+    /// for the help command.
+    pub fn prefix_command_with<F, Fut>(mut self, command: PrefixCommand, handler: F) -> Self
+    where
+        F: Fn(PrefixContext) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.handlers.add_prefix_command(command, boxed(handler));
         self.intents |=
             Intents::GUILD_MESSAGES | Intents::DIRECT_MESSAGES | Intents::MESSAGE_CONTENT;
         self
+    }
+
+    /// Register a text command `name` that lists all text commands, or
+    /// explains one (`!help ban`).
+    pub fn prefix_help(self, name: &str) -> Self {
+        self.prefix_command_with(
+            PrefixCommand::new(name)
+                .usage("[command]")
+                .description("Lists all commands"),
+            prefix::help,
+        )
     }
 
     /// Handler for new messages (guilds and DMs). Adds the
@@ -1225,6 +1421,7 @@ impl Bot {
         for command in &self.commands {
             command.validate()?;
         }
+        scheduler::validate(&self.handlers.scheduled)?;
         if !self.handlers.message.is_empty() && !self.intents.contains(Intents::MESSAGE_CONTENT) {
             tracing::info!(
                 "on_message without MESSAGE_CONTENT: guild message text is empty unless the bot \
@@ -1377,6 +1574,24 @@ impl Bot {
             .push(scheduler::ScheduledTask::Periodic {
                 interval,
                 immediate: true,
+                handler: boxed(f),
+            });
+        self
+    }
+
+    /// Register a task that runs every day at `hour:minute` **UTC**, starting
+    /// after the first `READY`. Runs missed while the bot was offline are not
+    /// caught up. An invalid time makes [`run`](Self::run) fail.
+    pub fn daily_at<F, Fut>(mut self, hour: u8, minute: u8, f: F) -> Self
+    where
+        F: Fn(Context) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.handlers
+            .scheduled
+            .push(scheduler::ScheduledTask::Daily {
+                hour,
+                minute,
                 handler: boxed(f),
             });
         self
@@ -2070,18 +2285,30 @@ fn route_message(ctx: &Context, message: impl FnOnce() -> Arc<Message>) {
             });
         if let Some(prefix) = matched_prefix
             && let Some((cmd_name, raw_args)) = prefix::split_command(&message.content, &prefix)
-            && let Some(handler) = ctx.shared.handlers.prefix_commands.get(cmd_name.as_str())
+            && let Some(info) = ctx.shared.handlers.prefix_command_info(&cmd_name)
+            && let Some(handler) = ctx.shared.handlers.prefix_commands.get(&info.name)
         {
             let raw_args = raw_args.into();
             let run = |message: Message| {
+                let span = tracing::info_span!(
+                    "prefix_command",
+                    command = %info.name,
+                    guild_id = message.guild_id.map(Id::get),
+                    user_id = message.author.id.get(),
+                    shard = ctx.shard.number(),
+                );
+                let channel = message.channel_id;
+                let usage = info.usage_line(&prefix);
                 let pctx = PrefixContext {
                     ctx: ctx.clone(),
                     message,
                     prefix,
-                    command: cmd_name.into(),
+                    command: info.name.clone(),
                     raw_args,
+                    usage,
                 };
-                spawn_guarded("prefix_command", ctx.clone(), handler(pctx));
+                let future = span.in_scope(|| handler(pctx));
+                tokio::spawn(run_prefix_command(ctx.clone(), channel, future).instrument(span));
             };
             if handlers.is_empty() {
                 // Nobody else needs the message: hand it over without a copy.
@@ -2271,23 +2498,69 @@ fn route_interaction(ctx: Context, interaction: Box<Interaction>) {
     route_interaction_with_handle(ctx, interaction, handle);
 }
 
+/// Command name, or `custom_id` of the component or modal.
+fn interaction_name(interaction: &Interaction) -> &str {
+    match &interaction.data {
+        Some(InteractionData::Command(data)) => &data.name,
+        Some(InteractionData::MessageComponent(data)) => &data.custom_id,
+        Some(InteractionData::ModalSubmit(data)) => &data.custom_id,
+        _ => "",
+    }
+}
+
 fn route_interaction_with_handle(
     ctx: Context,
-    mut interaction: Box<Interaction>,
+    interaction: Box<Interaction>,
     handle: InteractionHandle,
 ) {
     let handlers = &ctx.shared.handlers;
-    let auto_defer = ctx.shared.auto_defer;
-    let error_message = ctx.shared.error_message.clone();
     let kind = interaction.kind;
     let error_ctx = ctx.clone();
-    let future: BoxFuture = match interaction.data.take() {
+    let locale = handlers
+        .error_text
+        .as_ref()
+        .and_then(|_| interaction.locale.clone());
+    let name = interaction_name(&interaction);
+    let span = tracing::info_span!(
+        "interaction",
+        kind = ?kind,
+        name,
+        guild_id = interaction.guild_id.map(Id::get),
+        user_id = interaction.author().map(|u| u.id.get()),
+        shard = ctx.shard.number(),
+    );
+    let failed = handlers
+        .on_interaction_error
+        .as_ref()
+        .map(|_| InteractionErrorContext {
+            ctx: ctx.clone(),
+            interaction: interaction.clone(),
+            handle: handle.clone(),
+            name: name.into(),
+        });
+    let Some(future) = span.in_scope(|| handler_future(ctx, interaction, &handle)) else {
+        return;
+    };
+    let run = run_interaction(error_ctx, kind, handle, locale, failed, future);
+    tokio::spawn(run.instrument(span));
+}
+
+/// Find the handler for an interaction and call it.
+fn handler_future(
+    ctx: Context,
+    mut interaction: Box<Interaction>,
+    handle: &InteractionHandle,
+) -> Option<BoxFuture> {
+    let handlers = &ctx.shared.handlers;
+    let auto_defer = ctx.shared.auto_defer;
+    let kind = interaction.kind;
+    Some(match interaction.data.take() {
         Some(InteractionData::Command(data))
             if kind == InteractionType::ApplicationCommandAutocomplete =>
         {
             let Some(handler) = handlers.autocomplete.get(&*data.name).cloned() else {
                 tracing::debug!(command = %data.name, "no autocomplete handler");
-                return;
+                return None;
             };
             handler(AutocompleteContext {
                 ctx,
@@ -2297,10 +2570,7 @@ fn route_interaction_with_handle(
             })
         }
         Some(InteractionData::Command(data)) => {
-            let Some(fut) = prepare_command_future(ctx, interaction, data, &handle) else {
-                return;
-            };
-            fut
+            prepare_command_future(ctx, interaction, data, handle)?
         }
         Some(InteractionData::MessageComponent(data)) => {
             let matched = lookup_route(
@@ -2321,7 +2591,7 @@ fn route_interaction_with_handle(
             });
             let Some(matched) = matched else {
                 tracing::debug!(custom_id = %data.custom_id, "no component handler");
-                return;
+                return None;
             };
             (matched.handler)(ComponentContext {
                 ctx,
@@ -2348,7 +2618,7 @@ fn route_interaction_with_handle(
             });
             let Some(matched) = matched else {
                 tracing::debug!(custom_id = %data.custom_id, "no modal handler");
-                return;
+                return None;
             };
             if auto_defer {
                 handle.auto_defer(DEFAULT_AUTO_DEFER, false);
@@ -2362,40 +2632,155 @@ fn route_interaction_with_handle(
                 params: matched.params,
             })
         }
-        _ => return,
+        _ => return None,
+    })
+}
+
+/// Await the handler of an interaction; on failure call the error hook and
+/// make sure the user gets an answer.
+async fn run_interaction(
+    ctx: Context,
+    kind: InteractionType,
+    handle: InteractionHandle,
+    locale: Option<Box<str>>,
+    failed: Option<InteractionErrorContext>,
+    future: BoxFuture,
+) {
+    let error = match run_handler("interaction", future).await {
+        Outcome::Done => return,
+        Outcome::Panicked => None,
+        Outcome::Failed(error) => Some(error),
     };
-    tokio::spawn(async move {
-        if !guarded("interaction", &error_ctx, future).await
-            && let Some(text) = error_message
-        {
-            answer_error(&handle, &text).await;
+    let answered = handle.is_answered().await;
+    let followups = handle.followup_count().await;
+    let mut for_user = false;
+    let text = if let Some(error) = error {
+        for_user = matches!(error, Error::User { .. });
+        let text = error_text(&ctx, &error, locale.as_deref());
+        match (&ctx.shared.handlers.on_interaction_error, failed) {
+            (Some(hook), Some(failed)) => {
+                run_handler("on_interaction_error", hook(failed, error)).await;
+            }
+            _ => report(&ctx, error).await,
         }
-    });
+        text
+    } else {
+        ctx.shared.error_message.as_deref().map(str::to_owned)
+    };
+    // A text written for the user must arrive even after an earlier answer,
+    // for example when `confirm` was declined; unless the hook sent something.
+    let told = if answered {
+        !for_user || handle.followup_count().await != followups
+    } else {
+        handle.is_answered().await
+    };
+    // Suggestions have no place for a message.
+    if !told
+        && kind != InteractionType::ApplicationCommandAutocomplete
+        && let Some(text) = text
+    {
+        let reply = Reply::new(text).allowed_mentions(AllowedMentions::none());
+        if let Err(error) = context::answer_failed(&handle, reply).await {
+            tracing::debug!(%error, "sending the error message failed");
+        }
+    }
+}
+
+/// Await a text command. Only errors meant for the user are answered.
+async fn run_prefix_command(ctx: Context, channel: Id<ChannelMarker>, future: BoxFuture) {
+    let Outcome::Failed(error) = run_handler("prefix_command", future).await else {
+        return;
+    };
+    let own = ctx.shared.handlers.error_text.as_ref();
+    let text = own
+        .and_then(|text| text(&error, None))
+        .or_else(|| match &error {
+            Error::User { message, .. } => Some(message.to_string()),
+            _ => None,
+        });
+    if let Some(text) = text {
+        let reply = Reply::new(text).allowed_mentions(AllowedMentions::none());
+        if let Err(error) = ctx.send(channel, reply).await {
+            tracing::debug!(%error, "sending the error message failed");
+        }
+    }
+    report(&ctx, error).await;
+}
+
+/// What the user gets to read about `error`; `None` sends nothing.
+fn error_text(ctx: &Context, error: &Error, locale: Option<&str>) -> Option<String> {
+    if let Some(text) = &ctx.shared.handlers.error_text
+        && let Some(text) = text(error, locale)
+    {
+        return Some(text);
+    }
+    if let Error::User { message, .. } = error {
+        return Some(message.to_string());
+    }
+    let general = ctx.shared.error_message.as_deref()?;
+    // An own message may be in another language than the built-in texts.
+    if general == DEFAULT_ERROR_MESSAGE
+        && let Some(text) = error.user_message()
+    {
+        return Some(text.into_owned());
+    }
+    Some(general.to_owned())
 }
 
 /// Spawn a handler; errors and panics are logged.
 fn spawn_guarded(what: &'static str, ctx: Context, future: BoxFuture) {
-    tokio::spawn(async move {
-        let _ = guarded(what, &ctx, future).await;
-    });
+    let span = tracing::debug_span!("event", kind = what, shard = ctx.shard.number());
+    tokio::spawn(
+        async move {
+            let _ = guarded(what, &ctx, future).await;
+        }
+        .instrument(span),
+    );
 }
 
-/// Await a handler and log a failure; `true` when it returned `Ok`.
-/// Panics are caught while polling, so no extra task is needed.
-async fn guarded(what: &'static str, ctx: &Context, future: BoxFuture) -> bool {
+/// How a handler ended.
+enum Outcome {
+    Done,
+    Failed(Error),
+    Panicked,
+}
+
+/// Await a handler and log a failure. Panics are caught while polling, so no
+/// extra task is needed.
+async fn run_handler(what: &'static str, future: BoxFuture) -> Outcome {
     match (CatchUnwind { future }).await {
-        Ok(Ok(())) => true,
+        Ok(Ok(())) => Outcome::Done,
         Ok(Err(error)) => {
-            tracing::warn!(%error, "{what} handler failed");
-            if let Some(on_error) = &ctx.shared.handlers.on_error {
-                on_error(ctx.clone(), error).await;
+            if error.is_user_error() {
+                tracing::debug!(%error, "{what} handler ended with a user error");
+            } else {
+                tracing::warn!(%error, "{what} handler failed");
             }
-            false
+            Outcome::Failed(error)
         }
         Err(_) => {
             tracing::error!("{what} handler panicked");
+            Outcome::Panicked
+        }
+    }
+}
+
+/// Pass `error` to `on_error`.
+async fn report(ctx: &Context, error: Error) {
+    if let Some(on_error) = &ctx.shared.handlers.on_error {
+        on_error(ctx.clone(), error).await;
+    }
+}
+
+/// [`run_handler`] and [`report`]; `true` when the handler returned `Ok`.
+async fn guarded(what: &'static str, ctx: &Context, future: BoxFuture) -> bool {
+    match run_handler(what, future).await {
+        Outcome::Done => true,
+        Outcome::Failed(error) => {
+            report(ctx, error).await;
             false
         }
+        Outcome::Panicked => false,
     }
 }
 
@@ -2416,18 +2801,6 @@ impl Future for CatchUnwind {
             Ok(Poll::Ready(result)) => Poll::Ready(Ok(result)),
             Err(panic) => Poll::Ready(Err(panic)),
         }
-    }
-}
-
-/// Answer with `text` (ephemeral) if the interaction has no answer yet.
-async fn answer_error(handle: &InteractionHandle, text: &str) {
-    let result = match handle.state().await {
-        ResponseState::Pending => handle.respond(Reply::new(text).ephemeral()).await,
-        ResponseState::Deferred => handle.edit(Reply::new(text)).await.map(|_| ()),
-        _ => Ok(()),
-    };
-    if let Err(error) = result {
-        tracing::debug!(%error, "sending the error message failed");
     }
 }
 

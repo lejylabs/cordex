@@ -10,6 +10,9 @@ pub enum InteractionError {
     /// An option is missing or has the wrong type.
     #[error("invalid option: {0}")]
     InvalidOption(Box<str>),
+    /// The user entered an unusable value; the text is written for them.
+    #[error("{0}")]
+    InvalidInput(Box<str>),
     /// A response breaks a Discord limit (checked locally).
     #[error("invalid response: {0}")]
     InvalidResponse(Box<str>),

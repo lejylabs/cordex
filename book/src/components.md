@@ -45,3 +45,29 @@ Build modals with `Modal::new(custom_id, title)` and read submitted values in `M
 - `Bot::on_component` and `Bot::on_modal` match by exact `custom_id` first, then by the longest `:`-delimited prefix (e.g. `"giveaway:join:42"` checks `"giveaway:join:42"`, `"giveaway:join"`, then `"giveaway"`).
 - Register `Bot::on_unknown_component` / `Bot::on_unknown_modal` to handle expired or unrecognized buttons/modals gracefully.
 - Validate Components V2 message limits locally before sending with `Component::validate_v2_limits(&components)` (`<= 10` top-level, `<= 40` total nested components).
+
+## Buttons That Survive Restarts
+
+Store typed values in the `custom_id` instead of keeping state in memory (`macros` feature):
+
+```rust,ignore
+use cordex::prelude::*;
+
+#[derive(CustomId)]
+#[custom_id(prefix = "unban")]
+struct Unban {
+    user: UserId,
+    silent: bool,
+}
+
+// Sending: "unban:42:0", at most 100 characters
+let id = Unban { user, silent: false };
+let row = ActionRow::new([Button::danger(id.to_custom_id()?, "Unban")]);
+
+// Handling, also for messages sent before the last restart
+bot.on_typed_button(|ctx: ComponentContext, id: Unban| async move {
+    ctx.update(format!("Unbanned {}.", id.user.mention())).await
+})
+```
+
+Keep the prefix and the order of the fields while old messages should keep working. Everyone who can see the message can read the values; use `CustomIdSigner` if they must not be tampered with.

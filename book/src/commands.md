@@ -23,7 +23,7 @@ async fn run(token: String) -> cordex::Result<()> {
                 .default_member_permissions(Permissions::BAN_MEMBERS),
             |ctx: CommandContext| async move {
                 let target = ctx.user_option("target")?;
-                let reason = ctx.string_opt("reason").unwrap_or("No reason given");
+                let reason = ctx.string_opt("reason")?.unwrap_or("No reason given");
                 ctx.reply_ephemeral(format!("Would ban {} ({reason})", target.mention()))
                     .await
             },
@@ -85,6 +85,125 @@ async fn slow_command(ctx: CommandContext) -> cordex::Result<()> {
 ```
 
 When editing messages, interaction responses, or webhook messages via `cordex-http` / `cordex-model`, you can explicitly remove existing components, embeds, or attachments with `.components(vec![])`, `.clear_embeds()`, and `.clear_attachments()` (for example `InteractionResponse::update_message("Closed.").clear_components()`).
+
+## Checks & Limits per Command
+
+`CommandRules` keeps checks out of the handler. The first failing check ends the command, and the user is told why:
+
+```rust,no_run
+use std::time::Duration;
+use cordex::prelude::*;
+
+fn wire(bot: Bot) -> Bot {
+    bot.command_with(
+        Command::slash("purge", "Deletes messages"),
+        CommandRules::new()
+            .guild_only()
+            .user_permissions(Permissions::MANAGE_MESSAGES)
+            .bot_permissions(Permissions::MANAGE_MESSAGES)
+            .cooldown(3, Duration::from_secs(60), CooldownScope::User)
+            .max_concurrent(1, CooldownScope::Channel),
+        |ctx: CommandContext| async move { ctx.reply("Done.").await },
+    )
+}
+```
+
+Also available: `.nsfw_only()`, `.role(id)`, `.owners([...])`, `.entitlement(sku)`, and `.check(|ctx| async { ... })` for your own.
+
+## Errors
+
+Return `Error::user(...)` for texts the user should read, and use `ResultExt` for errors of other crates:
+
+```rust,no_run
+use cordex::prelude::*;
+
+async fn buy(ctx: CommandContext) -> cordex::Result<()> {
+    let coins: u32 = ctx
+        .string_option("coins")?
+        .parse()
+        .or_user_error("Please enter a whole number.")?; // sent to the user
+    let price = std::fs::read_to_string("price.txt").or_other()?; // only logged
+    if price.trim() != coins.to_string() {
+        return Err(cordex::Error::user("That is not the price."));
+    }
+    ctx.reply("Bought!").await
+}
+```
+
+- **`Bot::error_text(|err, locale| ...)`** chooses or translates the text for any error, including failed guards.
+- **`Bot::on_interaction_error(|ctx, err| ...)`** gives you the interaction of a failed command, component or modal; `ctx.answer(...)` always reaches the user, whatever the handler already sent.
+- **`Bot::error_message(...)`** sets the general text for internal errors. If you set your own, failed guards use it too, unless `error_text` returns something for them.
+- **`err.is_user_error()`** helps to leave wrong input and missing permissions out of your error reports.
+
+## Typed Arguments
+
+With the `macros` feature, options can be read into a struct:
+
+```rust,ignore
+use std::time::Duration;
+use cordex::prelude::*;
+
+#[derive(CommandArgs)]
+struct Mute {
+    /// Who to mute
+    user: UserId,
+    /// How long, e.g. 1h30m
+    time: Duration,
+    /// Audit log reason
+    reason: Option<String>,
+}
+
+bot.command(
+    Command::slash("mute", "Mutes a member").with_args::<Mute>(),
+    |ctx: CommandContext| async move {
+        let args: Mute = ctx.args()?;
+        ctx.reply(format!("Muted {} for {:?}", args.user.mention(), args.time)).await
+    },
+)
+```
+
+Without macros, `ctx.duration_option("time")?` reads a string option as a duration.
+
+## Autocomplete
+
+`ctx.suggest_matching(choices)` keeps what matches the typed text, sorts the best matches first and sends up to 25:
+
+```rust,no_run
+use cordex::prelude::*;
+
+fn wire(bot: Bot) -> Bot {
+    bot.autocomplete("fruit", |ctx: AutocompleteContext| async move {
+        let fruits = ["Apple", "Banana", "Pineapple"];
+        ctx.suggest_matching(fruits.map(|f| Choice::string(f, f))).await
+    })
+}
+```
+
+## Text Commands
+
+```rust,no_run
+use cordex::prelude::*;
+
+fn wire(bot: Bot) -> Bot {
+    bot.prefix("!")
+        .prefix_help("help") // !help and !help ban
+        .prefix_command_with(
+            PrefixCommand::new("ban")
+                .alias("b")
+                .description("Bans a user")
+                .usage("<user> <reason>"),
+            |ctx: PrefixContext| async move {
+                let mut args = ctx.args();
+                let user: UserId = args.required("user")?;
+                let reason = args.required_rest("reason")?;
+                ctx.reply(format!("Would ban {}: {reason}", user.mention())).await?;
+                Ok(())
+            },
+        )
+}
+```
+
+A missing or wrong argument is answered with an explanation and the usage line. `args.optional::<T>("name")?` returns `None` when nothing is left. Implement `PrefixArg` for your own types. Text commands need the privileged `MESSAGE_CONTENT` intent.
 
 ## Pre-Command Hooks, Cooldowns, Permissions & Error Handling
 

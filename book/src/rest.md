@@ -44,6 +44,23 @@ let commands = ic.global_commands().await?;
 
 `InteractionClient` covers global and guild commands (including bulk `set_*_commands`), command permissions, interaction responses and follow-ups, application emojis, entitlements, SKUs, and role connection metadata.
 
+## Reading Long Lists
+
+`messages_iter`, `bans_iter` and `audit_log_iter` fetch page after page as you go:
+
+```rust,no_run
+use cordex::model::audit_log::AuditLogEvent;
+
+let mut log = client
+    .audit_log_iter(guild_id)
+    .action_type(AuditLogEvent::MemberBanAdd)
+    .limit(500);
+while let Some(entry) = log.next().await {
+    let entry = entry?;
+    println!("{:?} banned {:?}", entry.user_id, entry.target_id);
+}
+```
+
 ## Auto Moderation
 
 Build AutoMod rules ergonomically with `TriggerMetadata`, `AutoModerationAction`, and the typed `Client` helpers (`create_keyword_rule`, `create_spam_rule`, `create_keyword_preset_rule`, `create_mention_spam_rule`, `create_member_profile_rule`, and idempotent `upsert_auto_moderation_rule`):

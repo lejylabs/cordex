@@ -146,7 +146,7 @@ pub struct ForumTagInput {
 }
 
 impl ForumTagInput {
-    /// Create a new tag with the given name (0Ã¢â‚¬â€œ20 characters).
+    /// Create a new tag with the given name (0–20 characters).
     #[must_use]
     pub fn new(name: impl Into<String>) -> Self {
         Self {
@@ -271,7 +271,7 @@ pub struct UpdateChannel {
 }
 
 impl UpdateChannel {
-    /// Channel or thread name (1Ã¢â‚¬â€œ100 characters).
+    /// Channel or thread name (1–100 characters).
     pub fn name(mut self, name: impl Into<String>) -> Result<Self, HttpError> {
         let name = name.into();
         channel_name_len(&name)?;
@@ -279,7 +279,7 @@ impl UpdateChannel {
         Ok(self)
     }
 
-    /// Channel type conversion (text Ã¢â€ â€ announcement only).
+    /// Channel type conversion (text → announcement only).
     #[must_use]
     pub fn kind(mut self, kind: ChannelType) -> Self {
         self.body.kind = Some(kind);
@@ -400,7 +400,7 @@ impl UpdateChannel {
         self
     }
 
-    /// Initial slowmode in seconds for new threads in a text/forum/media channel (0Ã¢â‚¬â€œ21600).
+    /// Initial slowmode in seconds for new threads in a text/forum/media channel (0–21600).
     #[must_use]
     pub fn default_thread_rate_limit_per_user(mut self, seconds: u32) -> Self {
         self.body.default_thread_rate_limit_per_user = Some(seconds);
@@ -741,7 +741,7 @@ impl CreateGuildChannel {
         self
     }
 
-    /// Initial slowmode in seconds for new threads in this channel (0Ã¢â‚¬â€œ21600).
+    /// Initial slowmode in seconds for new threads in this channel (0–21600).
     #[must_use]
     pub fn default_thread_rate_limit_per_user(mut self, seconds: u32) -> Self {
         self.body.default_thread_rate_limit_per_user = Some(seconds);
@@ -802,7 +802,7 @@ fn channel_name_len(name: &str) -> Result<(), HttpError> {
         Ok(())
     } else {
         Err(HttpError::validation(
-            format!("channel name is {n} characters; must be 1Ã¢â‚¬â€œ100").into_boxed_str(),
+            format!("channel name is {n} characters; must be 1–100").into_boxed_str(),
         ))
     }
 }
@@ -947,9 +947,7 @@ mod tests {
             default_thread_rate_limit_per_user: Some(15),
             default_auto_archive_duration: Some(AutoArchiveDuration::ThreeDays),
             available_tags: Some(vec![
-                ForumTagInput::new("bug")
-                    .moderated(true)
-                    .emoji_name("Ã°Å¸Ââ€º"),
+                ForumTagInput::new("bug").moderated(true).emoji_name("🐛"),
                 ForumTagInput::new("help").id(tag_id),
             ]),
             rtc_region: Some(None),
@@ -981,7 +979,7 @@ mod tests {
         let create = CreateChannelBody {
             name: "support".into(),
             kind: Some(ChannelType::GuildForum),
-            default_reaction_emoji: Some(DefaultReaction::unicode("Ã°Å¸â€˜Â")),
+            default_reaction_emoji: Some(DefaultReaction::unicode("👍")),
             default_sort_order: Some(SortOrderType::LatestActivity),
             default_forum_layout: Some(ForumLayoutType::ListView),
             default_thread_rate_limit_per_user: Some(5),
@@ -993,10 +991,7 @@ mod tests {
         let create_json = serde_json::to_value(&create).unwrap();
         assert_eq!(create_json["type"], serde_json::json!(15));
         assert_eq!(create_json["flags"], serde_json::json!(16));
-        assert_eq!(
-            create_json["default_reaction_emoji"]["emoji_name"],
-            "Ã°Å¸â€˜Â"
-        );
+        assert_eq!(create_json["default_reaction_emoji"]["emoji_name"], "👍");
         assert_eq!(create_json["available_tags"][0]["name"], "question");
     }
 }

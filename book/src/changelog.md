@@ -5,6 +5,7 @@ Release notes for `cordex`, organized by version. The project follows [Semantic 
 | Version | Date | Highlights |
 | --- | --- | --- |
 | [Unreleased](changelog/unreleased.md) | — | — |
+| [0.3.5](changelog/0.3.5.md) | 2026-12-24 | Error texts for users (`Error::user`, `ResultExt`, `on_interaction_error`), `CommandRules`, typed `custom_id`s, `Paginator`, text commands with aliases and help, `daily_at`, `tracing` spans, and fixes for Components V2 pages and the derive macros |
 | [0.3.4](changelog/0.3.4.md) | 2026-12-23 | Rate limiter fixes (requests hanging on a new route, shared buckets, late responses, global limit), `RawEnvelope` with allocation-free event filtering, about 2× faster `GUILD_CREATE` parsing, and longer connection reuse |
 | [0.3.3](changelog/0.3.3.md) | 2026-12-18 | Added `Collapsible` (`24`), `OverflowMenu` (`25`), `MenuActionItem` (`26`), `ColorPicker` (`28`), `Thumbnail.size` (`ThumbnailSize`), and `SubmittedValue::Int(u32)` (`discord-api-docs@564757924c5d`, 100.0% API coverage), plus `mimalloc` allocator docs |
 | [0.3.2](changelog/0.3.2.md) | 2026-12-06 | Full serverless & `wasm32-unknown-unknown` support (`cordex-http` `?Send` `Transport` & `NoopRateLimiter`, `cordex-interactions` `verify_and_parse`, `from_deferred` & `with_http_sink`, `cordex` WASM features), `OfflineBot::handle_http_interaction`, and `cordex-axum` `200 OK` JSON response + replay protection |

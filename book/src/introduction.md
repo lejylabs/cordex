@@ -13,7 +13,7 @@ Add `cordex` and `tokio` to your `Cargo.toml` (Rust 1.95 or newer):
 
 ```toml
 [dependencies]
-cordex = "0.3.4"
+cordex = "0.3.5"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -38,7 +38,7 @@ cargo generate lejylabs/cordex-template
 | `interactions-verify` | no | Ed25519 `verify_signature()` for any web framework |
 | `interactions-server` | no | Standalone Hyper HTTP interaction endpoint |
 | `oauth2` | no | Discord `OAuth2` client in `cordex::http::oauth2` (PKCE, token exchange/refresh/revoke, Bearer endpoints) |
-| `macros` | no | Optional derive macros (`#[derive(CommandArgs)]`, `#[derive(CommandChoice)]`) |
+| `macros` | no | Optional derive macros (`#[derive(CommandArgs)]`, `CommandChoice`, `Subcommands`, `CustomId`) |
 | `postgres-types` | no | Direct PostgreSQL `ToSql` / `FromSql` for `Id<T>`, `Timestamp`, `ImageHash`, `Locale`, `u64` bitflags, `u8` enums, and `JSONB`/`JSON` (`Embed`, `Component`, `AllowedMentions`) |
 | `rusqlite` | no | Direct SQLite `ToSql` / `FromSql` for `Id<T>`, `Timestamp`, `ImageHash`, `Locale`, `u64` bitflags, and `u8` enums |
 | `redis` | no | Direct Redis `ToRedisArgs` / `FromRedisValue` for `Id<T>`, `Timestamp`, `ImageHash`, `Locale`, `u64` bitflags, `u8` enums, plus `RedisSessionStore` in `cordex-gateway` |

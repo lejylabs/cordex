@@ -221,7 +221,7 @@ impl Client {
         }
     }
 
-    /// Keep Discord's "bot is typingÃ¢â‚¬Â¦" indicator active in `channel_id` until
+    /// Keep Discord's "bot is typing…" indicator active in `channel_id` until
     /// the returned [`Typing`](crate::Typing) guard is dropped.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn start_typing(&self, channel_id: Id<ChannelMarker>) -> crate::Typing {
@@ -258,7 +258,7 @@ impl Client {
         }
     }
 
-    /// Bulk-delete 2Ã¢â‚¬â€œ100 messages: `POST /channels/{channel_id}/messages/bulk-delete`.
+    /// Bulk-delete 2–100 messages: `POST /channels/{channel_id}/messages/bulk-delete`.
     pub fn delete_messages(
         &self,
         channel_id: Id<ChannelMarker>,
@@ -366,7 +366,7 @@ macro_rules! message_setters {
                 self
             }
 
-            /// Message flags (`SUPPRESS_EMBEDS`, `IS_COMPONENTS_V2`, Ã¢â‚¬Â¦).
+            /// Message flags (`SUPPRESS_EMBEDS`, `IS_COMPONENTS_V2`, …).
             #[must_use]
             pub fn flags(mut self, flags: MessageFlags) -> Self {
                 self.body.flags = Some(flags);
@@ -495,7 +495,7 @@ impl EditMessage {
 }
 
 impl GetChannelMessages {
-    /// Page size (1Ã¢â‚¬â€œ100, Discord default 50).
+    /// Page size (1–100, Discord default 50).
     #[must_use]
     pub fn limit(mut self, limit: u8) -> Self {
         self.limit = Some(limit.clamp(1, 100));
@@ -590,7 +590,7 @@ impl DeleteMessages {
         let n = self.message_ids.len();
         if !(2..=100).contains(&n) {
             return Err(HttpError::validation(
-                format!("bulk delete needs 2Ã¢â‚¬â€œ100 message ids (got {n})").into_boxed_str(),
+                format!("bulk delete needs 2–100 message ids (got {n})").into_boxed_str(),
             ));
         }
         self.client
@@ -679,7 +679,7 @@ impl GetChannelPins {
         self
     }
 
-    /// Page size (1Ã¢â‚¬â€œ50, Discord default 50).
+    /// Page size (1–50, Discord default 50).
     #[must_use]
     pub fn limit(mut self, limit: u8) -> Self {
         self.limit = Some(limit.clamp(1, 50));

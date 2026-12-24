@@ -187,7 +187,8 @@ pub use assets::{
     EMOJI_MAX_BYTES, GuildSoundRequest, SOUND_MAX_BYTES, STICKER_MAX_BYTES, UpdateGuildEmoji,
     UpdateGuildSticker,
 };
-pub use audit_log::GetAuditLog;
+pub use audit_log::{AuditLogEntries, GetAuditLog};
+pub use ban::BanList;
 pub use channel::ForumTagInput;
 pub use command::{CommandBody, CommandPayload};
 pub use entitlement::GetEntitlements;

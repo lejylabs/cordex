@@ -1,4 +1,4 @@
-//! Moderation command example: permission checks, role hierarchy, optional
+//! Moderation command example: `CommandRules`, role hierarchy, optional
 //! options, and audit-log reasons.
 //!
 //! Run with:
@@ -18,29 +18,19 @@ async fn main() -> cordex::Result<()> {
         .option(CommandOption::user("user", "Member to kick").required())
         .option(CommandOption::string("reason", "Optional audit log reason"));
 
+    let rules = CommandRules::new()
+        .guild_only()
+        .user_permissions(Permissions::KICK_MEMBERS)
+        .bot_permissions(Permissions::KICK_MEMBERS);
+
     let cache = CacheConfig::new().resources(
         ResourceType::GUILDS | ResourceType::MEMBERS | ResourceType::ROLES | ResourceType::USERS,
     );
 
     Bot::new(token)
         .cache(cache)
-        .command(kick, |ctx: CommandContext| async move {
-            let Some(guild_id) = ctx.guild_id() else {
-                return ctx
-                    .reply_ephemeral("This command only works in a server.")
-                    .await;
-            };
-            if !ctx.user_can(Permissions::KICK_MEMBERS) {
-                return ctx
-                    .reply_ephemeral("You need the **Kick Members** permission.")
-                    .await;
-            }
-            if !ctx.bot_can(Permissions::KICK_MEMBERS) {
-                return ctx
-                    .reply_ephemeral("I am missing the **Kick Members** permission.")
-                    .await;
-            }
-
+        .command_with(kick, rules, |ctx: CommandContext| async move {
+            let guild_id = ctx.require_guild()?;
             let target = ctx.user_option("user")?;
             let reason = ctx
                 .string_option_opt("reason")?
@@ -50,9 +40,9 @@ async fn main() -> cordex::Result<()> {
             if let (Some(cache), Some(mod_id)) = (ctx.cache(), moderator_id)
                 && matches!(cache.can_moderate(guild_id, mod_id, target.id), Ok(false))
             {
-                return ctx
-                    .reply_ephemeral("You cannot moderate a member with an equal or higher role.")
-                    .await;
+                return Err(cordex::Error::user(
+                    "You cannot moderate a member with an equal or higher role.",
+                ));
             }
 
             ctx.http()

@@ -58,7 +58,7 @@ async fn on_interaction(
 
 | Feature | Default | Content |
 |---|---|---|
-| `macros` | no | Optional `#[derive(CommandArgs)]` and `#[derive(CommandChoice)]` |
+| `macros` | no | Optional derives: `CommandArgs`, `CommandChoice`, `Subcommands`, `CustomId` |
 | `verify` | no | `PublicKey`, `verify_signature`, `verify_and_parse`, `is_timestamp_fresh` (Ed25519, `wasm32`-ready) |
 | `server` | no | `InteractionEndpoint`: standalone hyper endpoint (implies `verify`) |
 

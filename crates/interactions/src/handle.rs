@@ -78,6 +78,10 @@ pub struct InteractionHandle {
 
 struct HandleState {
     phase: ResponseState,
+    /// Deferred with type 6: the "original response" is the message the
+    /// component sits on, not a "thinking" placeholder.
+    update_deferred: bool,
+    followups: u32,
     http_sink: Option<oneshot::Sender<InteractionResponse>>,
 }
 
@@ -149,7 +153,12 @@ impl InteractionHandle {
                 kind: interaction.kind,
                 #[cfg(not(target_arch = "wasm32"))]
                 received: Instant::now(),
-                state: Mutex::new(HandleState { phase, http_sink }),
+                state: Mutex::new(HandleState {
+                    phase,
+                    update_deferred: false,
+                    followups: 0,
+                    http_sink,
+                }),
             }),
         }
     }
@@ -157,6 +166,26 @@ impl InteractionHandle {
     /// Current response state.
     pub async fn state(&self) -> ResponseState {
         self.inner.state.lock().await.phase
+    }
+
+    /// Whether [`defer_update`](Self::defer_update) acknowledged this
+    /// interaction. [`edit`](Self::edit) and
+    /// [`delete_original`](Self::delete_original) then affect the message the
+    /// component belongs to.
+    pub async fn is_update_deferred(&self) -> bool {
+        self.inner.state.lock().await.update_deferred
+    }
+
+    /// Whether the user got a visible answer: a response, or a follow-up
+    /// after [`defer_update`](Self::defer_update).
+    pub async fn is_answered(&self) -> bool {
+        let state = self.inner.state.lock().await;
+        state.phase == ResponseState::Responded || (state.update_deferred && state.followups > 0)
+    }
+
+    /// How many messages [`followup`](Self::followup) has sent.
+    pub async fn followup_count(&self) -> u32 {
+        self.inner.state.lock().await.followups
     }
 
     /// Time since the handle was created (always `Duration::ZERO` on `wasm32`).
@@ -233,6 +262,7 @@ impl InteractionHandle {
                 let data = ephemeral.then(|| Reply::default().ephemeral().into_callback_data());
                 self.callback_locked(&mut state, kind, data).await?;
                 state.phase = ResponseState::Deferred;
+                state.update_deferred = kind == InteractionCallbackType::DeferredUpdateMessage;
                 Ok(())
             }
             ResponseState::Deferred => Ok(()),
@@ -352,6 +382,8 @@ impl InteractionHandle {
             .client
             .delete_interaction_response(self.inner.application_id, &self.inner.token)
             .await?;
+        // Nothing is left to edit: later answers have to be follow-ups.
+        self.inner.state.lock().await.phase = ResponseState::Responded;
         Ok(())
     }
 
@@ -370,7 +402,9 @@ impl InteractionHandle {
         if !reply.flags.is_empty() {
             req = req.flags(reply.flags);
         }
-        Ok(req.send().await?)
+        let message = req.send().await?;
+        self.inner.state.lock().await.followups += 1;
+        Ok(message)
     }
 
     /// Defer automatically if nothing was sent after `after` (use
@@ -564,6 +598,17 @@ mod tests {
             Err(InteractionError::NotResponded)
         ));
         assert!(log.lock().is_empty());
+    }
+
+    #[tokio::test]
+    async fn deleting_the_deferred_response_ends_the_deferral() {
+        let (h, _log) = setup();
+        h.defer().await.unwrap();
+        assert!(!h.is_answered().await);
+        h.followup("x").await.unwrap();
+        h.delete_original().await.unwrap();
+        assert!(h.is_answered().await);
+        assert_eq!(h.followup_count().await, 1);
     }
 
     #[tokio::test]

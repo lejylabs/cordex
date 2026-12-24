@@ -358,7 +358,7 @@ impl CreateWebhook {
         let n = self.name.chars().count();
         if !(1..=80).contains(&n) {
             return Err(HttpError::validation(
-                format!("webhook name is {n} characters; must be 1Ã¢â‚¬â€œ80").into_boxed_str(),
+                format!("webhook name is {n} characters; must be 1–80").into_boxed_str(),
             ));
         }
         self.client

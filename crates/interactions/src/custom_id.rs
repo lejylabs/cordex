@@ -15,17 +15,17 @@ pub const MAX_CUSTOM_ID_LEN: usize = 100;
 /// Truncated HMAC-SHA256 tag length in bytes (64 bits, 11 Base64url chars).
 const TAG_LEN: usize = 8;
 
-/// Errors returned when signing or verifying a [`SignedCustomId`].
+/// Errors of a [`SignedCustomId`] or a typed [`CustomId`](crate::CustomId).
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum CustomIdError {
     /// Encoded `custom_id` exceeds Discord's 100-character limit.
-    #[error("signed custom_id is {len} chars (max {MAX_CUSTOM_ID_LEN})")]
+    #[error("custom_id is {len} chars (max {MAX_CUSTOM_ID_LEN})")]
     TooLong {
         /// Actual encoded length.
         len: usize,
     },
     /// Malformed format or invalid Base64url encoding.
-    #[error("malformed signed custom_id")]
+    #[error("malformed custom_id")]
     Malformed,
     /// HMAC-SHA256 signature verification failed.
     #[error("invalid custom_id signature")]

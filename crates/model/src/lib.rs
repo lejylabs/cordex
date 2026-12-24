@@ -53,7 +53,8 @@ pub use channel::{Channel, ChannelType};
 pub use emoji::Emoji;
 pub use error::ParseError;
 pub use format::{
-    escape_markdown, escape_mentions, split_message, split_message_2000, split_message_4096,
+    escape_markdown, escape_mentions, parse_duration, split_message, split_message_2000,
+    split_message_4096,
 };
 pub use guild::{Ban, Guild, Member, Role, UnavailableGuild};
 pub use id::{

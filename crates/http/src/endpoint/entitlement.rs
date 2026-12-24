@@ -71,7 +71,7 @@ impl GetEntitlements {
         self
     }
 
-    /// Page size (1Ã¢â‚¬â€œ100, Discord default 100).
+    /// Page size (1–100, Discord default 100).
     #[must_use]
     pub fn limit(mut self, limit: u8) -> Self {
         self.limit = Some(limit.clamp(1, 100));

@@ -20,6 +20,8 @@
 //! assert!(opts.string("missing").is_err());
 //! ```
 
+use std::time::Duration;
+
 use cordex_model::channel::Channel;
 use cordex_model::command::CommandOptionType;
 use cordex_model::guild::{Member, Role};
@@ -175,6 +177,22 @@ impl<'a> CommandOptions<'a> {
         }
     }
 
+    /// Optional duration, read from a string option (`1h30m`, `2d`; see
+    /// [`parse_duration`](cordex_model::parse_duration)). Unreadable text is
+    /// an [`InteractionError::InvalidInput`].
+    pub fn duration_opt(&self, name: &str) -> Result<Option<Duration>, InteractionError> {
+        self.string_opt(name)?
+            .map(|raw| {
+                cordex_model::parse_duration(raw).ok_or_else(|| {
+                    InteractionError::InvalidInput(
+                        format!("`{name}` must be a duration such as `30s`, `10m` or `1h30m`.")
+                            .into(),
+                    )
+                })
+            })
+            .transpose()
+    }
+
     /// Optional integer option.
     pub fn integer_opt(&self, name: &str) -> Result<Option<i64>, InteractionError> {
         match self.value(name) {
@@ -212,6 +230,24 @@ impl<'a> CommandOptions<'a> {
         self.id::<UserMarker>(name)?
             .map(|id| self.resolve_user(id, name))
             .transpose()
+    }
+
+    /// ID of an optional user option.
+    pub fn user_id_opt(&self, name: &str) -> Result<Option<Id<UserMarker>>, InteractionError> {
+        self.id(name)
+    }
+
+    /// ID of an optional channel option.
+    pub fn channel_id_opt(
+        &self,
+        name: &str,
+    ) -> Result<Option<Id<ChannelMarker>>, InteractionError> {
+        self.id(name)
+    }
+
+    /// ID of an optional role option.
+    pub fn role_id_opt(&self, name: &str) -> Result<Option<Id<RoleMarker>>, InteractionError> {
+        self.id(name)
     }
 
     /// Optional role option.
@@ -286,6 +322,9 @@ macro_rules! required {
 required! {
     /// Required string option.
     string => string_opt -> &'a str;
+    /// Required duration, read from a string option (see
+    /// [`duration_opt`](Self::duration_opt)).
+    duration => duration_opt -> Duration;
     /// Required integer option.
     integer => integer_opt -> i64;
     /// Required number option.
@@ -294,6 +333,12 @@ required! {
     boolean => boolean_opt -> bool;
     /// Required user option with its member.
     user => user_opt -> ResolvedUser<'a>;
+    /// ID of a required user option.
+    user_id => user_id_opt -> Id<UserMarker>;
+    /// ID of a required channel option.
+    channel_id => channel_id_opt -> Id<ChannelMarker>;
+    /// ID of a required role option.
+    role_id => role_id_opt -> Id<RoleMarker>;
     /// Required role option.
     role => role_opt -> &'a Role;
     /// Required channel option.

@@ -93,13 +93,13 @@ struct ScheduledEventBody {
 macro_rules! scheduled_event_setters {
     ($ty:ty) => {
         impl $ty {
-            /// Event name (1Ã¢â‚¬â€œ100 characters).
+            /// Event name (1–100 characters).
             pub fn name(mut self, name: impl Into<String>) -> Result<Self, HttpError> {
                 let name = name.into();
                 let n = name.chars().count();
                 if !(1..=100).contains(&n) {
                     return Err(HttpError::validation(
-                        format!("scheduled event name is {n} characters; must be 1Ã¢â‚¬â€œ100")
+                        format!("scheduled event name is {n} characters; must be 1–100")
                             .into_boxed_str(),
                     ));
                 }
@@ -107,7 +107,7 @@ macro_rules! scheduled_event_setters {
                 Ok(self)
             }
 
-            /// Description (1Ã¢â‚¬â€œ1000 characters).
+            /// Description (1–1000 characters).
             pub fn description(
                 mut self,
                 description: impl Into<String>,
@@ -116,10 +116,8 @@ macro_rules! scheduled_event_setters {
                 let n = description.chars().count();
                 if !(1..=1000).contains(&n) {
                     return Err(HttpError::validation(
-                        format!(
-                            "scheduled event description is {n} characters; must be 1Ã¢â‚¬â€œ1000"
-                        )
-                        .into_boxed_str(),
+                        format!("scheduled event description is {n} characters; must be 1–1000")
+                            .into_boxed_str(),
                     ));
                 }
                 self.body.description = Some(description);

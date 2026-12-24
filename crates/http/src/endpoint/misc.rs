@@ -195,7 +195,7 @@ impl SearchGuildMessages {
     }
 
     /// Only messages that have `image`, `video`, `file`, `link`, `embed`,
-    /// `poll`, â€¦ (repeat for several).
+    /// `poll`, … (repeat for several).
     pub fn has(self, kind: &str) -> Self {
         self.push("has", kind.to_string())
     }
@@ -221,7 +221,7 @@ impl SearchGuildMessages {
     }
 
     /// Any other documented filter (`slop`, `embed_type`, `link_hostname`,
-    /// â€¦).
+    /// …).
     pub fn param(self, key: &'static str, value: &impl ToString) -> Self {
         self.push(key, value.to_string())
     }

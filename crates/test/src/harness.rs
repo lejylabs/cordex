@@ -337,6 +337,13 @@ impl SlashBuilder<'_> {
         self
     }
 
+    /// Invoke the command in a DM instead of a guild.
+    #[must_use]
+    pub fn in_dm(mut self) -> Self {
+        self.guild_id = None;
+        self
+    }
+
     /// Set the channel ID.
     #[must_use]
     pub fn in_channel(mut self, channel_id: ChannelId) -> Self {

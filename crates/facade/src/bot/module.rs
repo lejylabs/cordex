@@ -30,7 +30,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cordex_gateway::EventTypeFlags;
-use cordex_interactions::Command;
+use cordex_interactions::{Command, CustomId};
 use cordex_model::gateway::Intents;
 
 use super::cooldown::{CommandCooldown, CooldownScope};
@@ -129,6 +129,26 @@ impl BotModule {
             .command_cooldowns
             .insert(name, CommandCooldown { duration, scope });
         self.command(command, handler)
+    }
+
+    /// Register a command with checks, a cooldown or a concurrency limit; see
+    /// [`CommandRules`](super::CommandRules).
+    pub fn command_with<F, Fut>(
+        mut self,
+        command: Command,
+        rules: super::CommandRules,
+        handler: F,
+    ) -> Self
+    where
+        F: Fn(CommandContext) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        let name: Box<str> = command.name().into();
+        self = self.command(command, handler);
+        if let Some(handler) = self.handlers.commands.get_mut(&name) {
+            *handler = rules.wrap(Arc::clone(handler));
+        }
+        self
     }
 
     /// Shortcut for registering a slash command without options.
@@ -238,6 +258,68 @@ impl BotModule {
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
         self.on_component_pattern(pattern, handler)
+    }
+
+    /// Handler for buttons and select menus built with a typed [`CustomId`].
+    /// Ids that no longer fit the struct end with [`Error::CustomId`](crate::Error::CustomId).
+    ///
+    /// ```no_run
+    /// use cordex::prelude::*;
+    ///
+    /// // With the `macros` feature:
+    /// // #[derive(CustomId)]
+    /// // #[custom_id(prefix = "unban")]
+    /// struct Unban {
+    ///     user: UserId,
+    /// }
+    /// # impl CustomId for Unban {
+    /// #     const PREFIX: &'static str = "unban";
+    /// #     fn to_fields(&self) -> Vec<String> { vec![self.user.to_field()] }
+    /// #     fn from_fields(fields: &[&str]) -> Option<Self> {
+    /// #         Some(Self { user: CustomIdField::from_field(fields.first()?)? })
+    /// #     }
+    /// # }
+    ///
+    /// // Button::danger(Unban { user }.to_custom_id()?, "Unban")
+    /// # fn wire(bot: BotModule) -> BotModule {
+    /// bot.on_typed_button(|ctx: ComponentContext, id: Unban| async move {
+    ///     ctx.update(format!("Unbanned {}.", id.user.mention())).await
+    /// })
+    /// # }
+    /// ```
+    pub fn on_typed_component<I, F, Fut>(self, handler: F) -> Self
+    where
+        I: CustomId,
+        F: Fn(ComponentContext, I) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.on_component(
+            I::PREFIX,
+            super::typed(ComponentContext::custom_id, handler),
+        )
+    }
+
+    /// Alias of [`on_typed_component`](Self::on_typed_component) for buttons.
+    pub fn on_typed_button<I, F, Fut>(self, handler: F) -> Self
+    where
+        I: CustomId,
+        F: Fn(ComponentContext, I) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.on_component(
+            I::PREFIX,
+            super::typed(ComponentContext::custom_id, handler),
+        )
+    }
+
+    /// Like [`on_typed_component`](Self::on_typed_component), for modals.
+    pub fn on_typed_modal<I, F, Fut>(self, handler: F) -> Self
+    where
+        I: CustomId,
+        F: Fn(ModalContext, I) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.on_modal(I::PREFIX, super::typed(ModalContext::custom_id, handler))
     }
 
     /// Handler for submitted modals with this `custom_id` (or `:` prefix).
@@ -492,6 +574,24 @@ impl BotModule {
         self
     }
 
+    /// Register a task that runs every day at `hour:minute` **UTC**, starting
+    /// after the first `READY`. Runs missed while the bot was offline are not
+    /// caught up. An invalid time makes [`run`](super::Bot::run) fail.
+    pub fn daily_at<F, Fut>(mut self, hour: u8, minute: u8, f: F) -> Self
+    where
+        F: Fn(Context) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.handlers
+            .scheduled
+            .push(super::scheduler::ScheduledTask::Daily {
+                hour,
+                minute,
+                handler: boxed(f),
+            });
+        self
+    }
+
     /// Register a long-running background task started on the first `READY`.
     pub fn background<F, Fut>(mut self, f: F) -> Self
     where
@@ -510,14 +610,22 @@ impl BotModule {
     ///
     /// Automatically enables `GUILD_MESSAGES`, `DIRECT_MESSAGES`, and
     /// `MESSAGE_CONTENT` intents.
-    pub fn prefix_command<F, Fut>(mut self, name: &str, handler: F) -> Self
+    pub fn prefix_command<F, Fut>(self, name: &str, handler: F) -> Self
     where
         F: Fn(super::PrefixContext) -> Fut + Send + Sync + 'static,
         Fut: Future<Output = Result<()>> + Send + 'static,
     {
-        self.handlers
-            .prefix_commands
-            .insert(name.to_lowercase().into(), boxed(handler));
+        self.prefix_command_with(super::PrefixCommand::new(name), handler)
+    }
+
+    /// Like [`prefix_command`](Self::prefix_command), with aliases and texts
+    /// for the help command.
+    pub fn prefix_command_with<F, Fut>(mut self, command: super::PrefixCommand, handler: F) -> Self
+    where
+        F: Fn(super::PrefixContext) -> Fut + Send + Sync + 'static,
+        Fut: Future<Output = Result<()>> + Send + 'static,
+    {
+        self.handlers.add_prefix_command(command, boxed(handler));
         self.intents |=
             Intents::GUILD_MESSAGES | Intents::DIRECT_MESSAGES | Intents::MESSAGE_CONTENT;
         self

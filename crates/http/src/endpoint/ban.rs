@@ -41,6 +41,19 @@ impl Client {
         }
     }
 
+    /// Paginate through all bans of a guild in batches of up to 1000.
+    /// Needs `BAN_MEMBERS`.
+    pub fn bans_iter(&self, guild_id: Id<GuildMarker>) -> BanList {
+        BanList {
+            client: self.clone(),
+            guild_id,
+            after: None,
+            remaining: None,
+            buffer: std::collections::VecDeque::new(),
+            done: false,
+        }
+    }
+
     /// `PUT /guilds/{guild_id}/bans/{user_id}`.
     pub fn create_guild_ban(
         &self,
@@ -71,6 +84,75 @@ impl Client {
     }
 }
 
+/// Async paginator over all bans of a guild, from [`Client::bans_iter`].
+pub struct BanList {
+    client: Client,
+    guild_id: Id<GuildMarker>,
+    after: Option<Id<UserMarker>>,
+    remaining: Option<usize>,
+    buffer: std::collections::VecDeque<Ban>,
+    done: bool,
+}
+
+impl BanList {
+    /// Only bans of users with a higher ID than this one.
+    #[must_use]
+    pub fn after(mut self, id: Id<UserMarker>) -> Self {
+        self.after = Some(id);
+        self
+    }
+
+    /// Stop after yielding at most `max` bans.
+    #[must_use]
+    pub fn limit(mut self, max: usize) -> Self {
+        self.remaining = Some(max);
+        self
+    }
+
+    /// Next ban (ascending user ID), fetching another page when needed.
+    /// Ends after the first error.
+    pub async fn next(&mut self) -> Option<Result<Ban, HttpError>> {
+        if self.remaining == Some(0) {
+            return None;
+        }
+        if self.buffer.is_empty() {
+            if self.done {
+                return None;
+            }
+            let page_size = self
+                .remaining
+                .map_or(1000, |r| u16::try_from(r.min(1000)).unwrap_or(1000));
+            // Always send a cursor, so that every page is ascending.
+            let after = self
+                .after
+                .unwrap_or_else(|| Id::from(std::num::NonZeroU64::MIN));
+            let req = self
+                .client
+                .get_guild_bans(self.guild_id)
+                .limit(page_size)
+                .after(after);
+            match req.send().await {
+                Ok(page) => {
+                    self.done = page.len() < usize::from(page_size);
+                    if let Some(last) = page.last() {
+                        self.after = Some(last.user.id);
+                    }
+                    self.buffer.extend(page);
+                }
+                Err(err) => {
+                    self.done = true;
+                    return Some(Err(err));
+                }
+            }
+        }
+        let ban = self.buffer.pop_front()?;
+        if let Some(remaining) = &mut self.remaining {
+            *remaining -= 1;
+        }
+        Some(Ok(ban))
+    }
+}
+
 /// `GET /guilds/{guild_id}/bans`.
 pub struct GetGuildBans {
     client: Client,
@@ -81,7 +163,7 @@ pub struct GetGuildBans {
 }
 
 impl GetGuildBans {
-    /// Page size (1Ã¢â‚¬â€œ1000, Discord default 1000).
+    /// Page size (1–1000, Discord default 1000).
     #[must_use]
     pub fn limit(mut self, limit: u16) -> Self {
         self.limit = Some(limit.clamp(1, 1000));
@@ -145,7 +227,7 @@ pub struct CreateGuildBan {
 }
 
 impl CreateGuildBan {
-    /// Delete the user's messages from the last `seconds` (0Ã¢â‚¬â€œ604800).
+    /// Delete the user's messages from the last `seconds` (0–604800).
     pub fn delete_message_seconds(mut self, seconds: u32) -> Result<Self, HttpError> {
         if seconds > 604_800 {
             return Err(HttpError::validation(

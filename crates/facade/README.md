@@ -13,7 +13,7 @@ Read the full [cordex Guide][guide] (quickstart, commands, caching, migration fr
 
 ```toml
 [dependencies]
-cordex = "0.3.4"
+cordex = "0.3.5"
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 ```
 
@@ -143,7 +143,11 @@ One small file per task in [`crates/facade/examples`][examples]:
   `.filter()`, `.end_reason()`) / `wait_for_message` / `wait_for_reaction`,
   interaction guards (`require_user_perm` / `require_bot_perm` /
   `require_guild` / `require_nsfw` / `require_role` / `require_entitlement` /
-  `require_owner`), and automatic resharding while running when Discord
+  `require_owner`) or declared per command (`CommandRules`), error texts for
+  users (`Error::user`, `.or_user_error(...)?`), typed `custom_id`s
+  (`on_typed_button`), text commands with aliases and a help command
+  (`PrefixCommand`), tasks at a fixed time (`daily_at`), `tracing` spans per
+  handler, and automatic resharding while running when Discord
   recommends more shards.
 - **Gateway**: zlib-stream compression, heartbeat with zombie detection,
   resume and reconnect, close codes with fix hints, outbound rate limit,
@@ -191,7 +195,7 @@ Most bots only need `cordex`. The parts work on their own too:
 | [`cordex-lavalink`][lavalink] | Optional pure-Rust Lavalink v4 client (WebSocket + REST + `cordex-voice` bridge) |
 | [`cordex-migrate`][migrate] | Zero-dependency CLI to analyze and mechanically migrate Serenity/Poise & Twilight bots to `cordex` |
 | [`cordex-test`][test] | Offline testing harness (`TestBot`, mock HTTP recorder, deterministic time, `.jsonl` gateway replay) |
-| [`cordex-macros`][macros] | Optional derive macros (`#[derive(CommandArgs)]`, `#[derive(CommandChoice)]`) |
+| [`cordex-macros`][macros] | Optional derive macros (`#[derive(CommandArgs)]`, `CommandChoice`, `Subcommands`, `CustomId`) |
 | [`cordex-axum`][axum] | Axum integration (`VerifiedInteraction` Ed25519 + replay-protected extractor, `interactions_router`, `bot_interactions_router`, `/healthz` & `/readyz`) |
 
 ## Features
@@ -209,7 +213,7 @@ Most bots only need `cordex`. The parts work on their own too:
 | `interactions-verify` | no | `verify_signature()` & `verify_and_parse()` for HTTP/serverless interactions (`wasm32`-ready) |
 | `interactions-server` | no | Standalone hyper endpoint for HTTP interactions |
 | `oauth2` | no | Discord `OAuth2` client in `cordex::http::oauth2` (PKCE, token exchange/refresh/revoke, Bearer endpoints) |
-| `macros` | no | Optional derive macros (`#[derive(CommandArgs)]`, `#[derive(CommandChoice)]`) |
+| `macros` | no | Optional derive macros (`#[derive(CommandArgs)]`, `CommandChoice`, `Subcommands`, `CustomId`) |
 | `postgres-types` | no | Direct PostgreSQL `ToSql` / `FromSql` for `Id<T>`, `Timestamp`, `ImageHash`, `Locale`, `u64` bitflags, `u8` enums, and `JSONB`/`JSON` (`Embed`, `Component`, `AllowedMentions`) |
 | `rusqlite` | no | Direct SQLite `ToSql` / `FromSql` for `Id<T>`, `Timestamp`, `ImageHash`, `Locale`, `u64` bitflags, and `u8` enums |
 | `redis` | no | Direct Redis `ToRedisArgs` / `FromRedisValue` for `Id<T>`, `Timestamp`, `ImageHash`, `Locale`, `u64` bitflags, `u8` enums, plus `RedisSessionStore` in `cordex-gateway` |

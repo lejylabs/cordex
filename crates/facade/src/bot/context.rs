@@ -576,6 +576,13 @@ impl Context {
     }
 }
 
+/// `reply` with one more row below its own components.
+pub(super) fn with_row(reply: Reply, row: cordex_model::component::ActionRow) -> Reply {
+    let mut components = reply.components_ref().unwrap_or_default().to_vec();
+    components.push(row.into());
+    reply.components(components)
+}
+
 /// Filter for component interactions on one message.
 fn component_on(message_id: Id<MessageMarker>) -> impl Fn(&Event) -> bool + Send + Sync + 'static {
     move |event| match event {
@@ -584,6 +591,41 @@ fn component_on(message_id: Id<MessageMarker>) -> impl Fn(&Event) -> bool + Send
                 && i.message.as_ref().is_some_and(|m| m.id == message_id)
         }
         _ => false,
+    }
+}
+
+impl Context {
+    /// Clicks on components of `message_id` whose `custom_id` starts with
+    /// `prefix`; other components of the message reach their own handlers.
+    pub(super) fn clicks_with_prefix(
+        &self,
+        message_id: Id<MessageMarker>,
+        prefix: &'static str,
+        deadline: Option<Duration>,
+        idle: Option<Duration>,
+    ) -> ButtonClicks {
+        let on_message = component_on(message_id);
+        ButtonClicks {
+            ctx: self.clone(),
+            events: self.shared.standby.wait_for_stream(move |event| {
+                on_message(event)
+                    && matches!(
+                        event,
+                        Event::InteractionCreate(i) if matches!(
+                            i.data.as_ref(),
+                            Some(InteractionData::MessageComponent(c))
+                                if c.custom_id.starts_with(prefix)
+                        )
+                    )
+            }),
+            deadline: deadline.map(|d| tokio::time::Instant::now() + d),
+            idle,
+            max: None,
+            collected: 0,
+            filter: None,
+            end_reason: None,
+            stopped: false,
+        }
     }
 }
 
@@ -914,7 +956,8 @@ deref_context!(
     ModalContext,
     MessageContext,
     ReadyContext,
-    EventContext
+    EventContext,
+    InteractionErrorContext
 );
 
 /// Methods every interaction context shares (reply, defer, edit, …).
@@ -1079,7 +1122,10 @@ macro_rules! interaction_methods {
                 let reply = reply.into().ephemeral();
                 if self.handle.state().await == ResponseState::Deferred {
                     self.handle.followup(reply).await?;
-                    let _ = self.handle.delete_original().await;
+                    // After `defer_update` the original is the user's message.
+                    if !self.handle.is_update_deferred().await {
+                        let _ = self.handle.delete_original().await;
+                    }
                     return Ok(());
                 }
                 Ok(self.handle.respond(reply).await?)
@@ -1098,7 +1144,12 @@ macro_rules! interaction_methods {
     )+};
 }
 
-interaction_methods!(CommandContext, ComponentContext, ModalContext);
+interaction_methods!(
+    CommandContext,
+    ComponentContext,
+    ModalContext,
+    InteractionErrorContext
+);
 
 macro_rules! defer_methods {
     ($($ty:ty),+) => {$(
@@ -1355,81 +1406,63 @@ impl CommandContext {
         Ok(self.options().target_user()?.user)
     }
 
+    /// All options as a `#[derive(CommandArgs)]` struct (`macros` feature).
+    pub fn args<A: cordex_interactions::CommandArgs>(&self) -> Result<A> {
+        Ok(A::from_options(&self.options())?)
+    }
+
+    /// Invoked subcommand as a `#[derive(Subcommands)]` enum (`macros`
+    /// feature).
+    pub fn subcommand_args<S: cordex_interactions::Subcommands>(&self) -> Result<S> {
+        Ok(S::from_options(&self.options())?)
+    }
+
+    /// Required string option read as a duration (`1h30m`, `2d`). If the text
+    /// is not a duration, the error tells the user what to enter.
+    pub fn duration_option(&self, name: &str) -> Result<Duration> {
+        Ok(self.options().duration(name)?)
+    }
+
+    /// Optional counterpart of [`duration_option`](Self::duration_option).
+    pub fn duration_option_opt(&self, name: &str) -> Result<Option<Duration>> {
+        Ok(self.options().duration_opt(name)?)
+    }
+
     /// Target of a message context-menu command.
     pub fn target_message(&self) -> Result<&Message> {
         Ok(self.options().target_message()?)
+    }
+
+    /// Send `reply` (deferring first if nothing was sent yet) and return the
+    /// message. An ephemeral reply makes the whole response ephemeral.
+    pub(super) async fn show(&self, reply: Reply) -> Result<Message> {
+        if self.handle.state().await == ResponseState::Pending {
+            let ephemeral = reply
+                .flags_value()
+                .contains(cordex_model::message::MessageFlags::EPHEMERAL);
+            if ephemeral {
+                self.defer_ephemeral().await?;
+            } else {
+                self.defer().await?;
+            }
+        }
+        self.edit(reply).await
     }
 
     /// Show `pages` with `◀` / `▶` pagination buttons until `timeout` expires
     /// after the last click (idle timeout, then disables the buttons). Only
     /// the invoking user can change pages; other users receive a short
     /// ephemeral notice.
+    ///
+    /// The buttons go below the page's own components, so Components V2 pages
+    /// ([`Reply::layout`]) work too. See [`Paginator`](super::Paginator) for
+    /// jump buttons, own labels and pages built on demand.
     pub async fn paginate(
         &self,
         pages: impl IntoIterator<Item = Reply>,
         timeout: Duration,
     ) -> Result<()> {
-        let pages: Vec<Reply> = pages.into_iter().collect();
-        if pages.is_empty() {
-            return Ok(());
-        }
-        if pages.len() == 1 {
-            return self.reply(pages[0].clone()).await;
-        }
-        let author = self.user().map(|u| u.id);
-        let mut index = 0usize;
-        let total = pages.len();
-
-        let page_reply = |idx: usize, disabled: bool| {
-            let mut prev = cordex_model::component::Button::secondary("cordex_page:prev", "◀");
-            if disabled || idx == 0 {
-                prev = prev.disabled();
-            }
-            let indicator = cordex_model::component::Button::secondary(
-                "cordex_page:indicator",
-                format!("{} / {total}", idx + 1),
-            )
-            .disabled();
-            let mut next = cordex_model::component::Button::secondary("cordex_page:next", "▶");
-            if disabled || idx + 1 >= total {
-                next = next.disabled();
-            }
-            let row = cordex_model::component::ActionRow::new([prev, indicator, next]);
-            pages[idx].clone().components(vec![row.into()])
-        };
-
-        self.defer().await?;
-        let message = self.edit(page_reply(index, false)).await?;
-        let mut clicks = ButtonClicks {
-            ctx: self.ctx.clone(),
-            events: self
-                .shared
-                .standby
-                .wait_for_stream(component_on(message.id)),
-            deadline: None,
-            idle: Some(timeout),
-            max: None,
-            collected: 0,
-            filter: None,
-            end_reason: None,
-            stopped: false,
-        };
-        while let Some(click) = clicks.next().await {
-            if author.is_some() && click.user().map(|u| u.id) != author {
-                let _ = click
-                    .reply_ephemeral("Only the command author can change pages.")
-                    .await;
-                continue;
-            }
-            match click.custom_id() {
-                "cordex_page:prev" if index > 0 => index -= 1,
-                "cordex_page:next" if index + 1 < total => index += 1,
-                _ => continue,
-            }
-            let _ = click.update(page_reply(index, false)).await;
-        }
-        let _ = self.edit(page_reply(index, true)).await;
-        Ok(())
+        super::Paginator::new(timeout).run(self, pages).await
     }
 
     /// Ask the invoking user a yes/no confirmation question with `Confirm` /
@@ -1462,14 +1495,12 @@ impl CommandContext {
                 no = no.disabled();
             }
             let row = cordex_model::component::ActionRow::new([yes, no]);
-            base.clone().components(vec![row.into()])
+            with_row(base.clone(), row)
         };
 
-        if self.handle.state().await == ResponseState::Pending {
-            self.defer().await?;
-        }
-        let message = self.edit(build_reply(false)).await?;
-        let mut clicks = self.button_clicks(message.id, timeout);
+        let message = self.show(build_reply(false)).await?;
+        let mut clicks =
+            self.clicks_with_prefix(message.id, "cordex_confirm:", Some(timeout), None);
         while let Some(click) = clicks.next().await {
             if author.is_some() && click.user().map(|u| u.id) != author {
                 let _ = click
@@ -1516,14 +1547,11 @@ impl CommandContext {
                 menu = menu.disabled();
             }
             let row = cordex_model::component::ActionRow::new([menu]);
-            base.clone().components(vec![row.into()])
+            with_row(base.clone(), row)
         };
 
-        if self.handle.state().await == ResponseState::Pending {
-            self.defer().await?;
-        }
-        let message = self.edit(build_reply(false)).await?;
-        let mut clicks = self.button_clicks(message.id, timeout);
+        let message = self.show(build_reply(false)).await?;
+        let mut clicks = self.clicks_with_prefix(message.id, "cordex_select", Some(timeout), None);
         while let Some(click) = clicks.next().await {
             if author.is_some() && click.user().map(|u| u.id) != author {
                 let _ = click
@@ -1623,6 +1651,20 @@ impl AutocompleteContext {
     ) -> impl Future<Output = Result<()>> + Send + '_ {
         let choices: Vec<Choice> = choices.into_iter().take(25).collect();
         async move { Ok(self.handle.autocomplete(choices).await?) }
+    }
+}
+
+impl AutocompleteContext {
+    /// Suggest the `choices` that match what the user typed so far, best
+    /// matches first (see [`rank_choices`](cordex_interactions::rank_choices)).
+    pub fn suggest_matching(
+        &self,
+        choices: impl IntoIterator<Item = Choice>,
+    ) -> impl Future<Output = Result<()>> + Send + '_ {
+        self.suggest(cordex_interactions::rank_choices(
+            &self.focused_value(),
+            choices,
+        ))
     }
 }
 
@@ -1794,6 +1836,51 @@ fn find_component<'a>(
                 .and_then(|inner| find_component(std::slice::from_ref(inner), custom_id))
         })
     })
+}
+
+/// A command, component or modal whose handler returned an error, for
+/// [`Bot::on_interaction_error`](super::Bot::on_interaction_error).
+pub struct InteractionErrorContext {
+    pub(super) ctx: Context,
+    pub(super) interaction: Box<Interaction>,
+    pub(super) handle: InteractionHandle,
+    pub(super) name: Box<str>,
+}
+
+impl fmt::Debug for InteractionErrorContext {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("InteractionErrorContext")
+            .field("name", &self.name)
+            .finish_non_exhaustive()
+    }
+}
+
+impl InteractionErrorContext {
+    /// Command name, or the `custom_id` of the component or modal.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// Tell the user about the error, whatever the handler already sent: as
+    /// the ephemeral answer, in place of a "thinking" response, or as an
+    /// ephemeral follow-up.
+    pub async fn answer(&self, reply: impl Into<Reply>) -> Result<()> {
+        answer_failed(&self.handle, reply.into()).await
+    }
+}
+
+/// See [`InteractionErrorContext::answer`].
+pub(super) async fn answer_failed(handle: &InteractionHandle, reply: Reply) -> Result<()> {
+    match handle.state().await {
+        ResponseState::Pending => handle.respond(reply.ephemeral()).await?,
+        ResponseState::Deferred if !handle.is_update_deferred().await => {
+            handle.edit(reply).await?;
+        }
+        _ => {
+            handle.followup(reply.ephemeral()).await?;
+        }
+    }
+    Ok(())
 }
 
 /// A new message (`MESSAGE_CREATE`). Messages of the bot itself are not
@@ -1977,4 +2064,5 @@ impl_interaction_locale!(
     ComponentContext,
     ModalContext,
     AutocompleteContext,
+    InteractionErrorContext,
 );

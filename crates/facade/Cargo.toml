@@ -71,7 +71,7 @@ simd-json = ["cordex-model/simd-json"]
 zstd-stream = ["cordex-gateway?/zstd-stream"]
 
 [dev-dependencies]
-tokio = { workspace = true, features = ["rt-multi-thread"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "test-util"] }
 tracing-subscriber.workspace = true
 serde_json.workspace = true
 

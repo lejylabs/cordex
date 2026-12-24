@@ -1,6 +1,7 @@
 //! Optional derive macros for `cordex` (`macros` feature).
 //!
-//! Provides [`CommandChoice`] and [`CommandArgs`] without forcing proc-macros
+//! Provides [`CommandArgs`], [`CommandChoice`], [`Subcommands`] and
+//! [`CustomId`] without forcing proc-macros
 //! on users who prefer the macro-free builder API.
 
 use proc_macro::TokenStream;
@@ -25,8 +26,8 @@ pub fn derive_command_choice(input: TokenStream) -> TokenStream {
 
 /// Derive `cordex_interactions::CommandArgs` for a struct with named fields.
 ///
-/// Supported field types (and `Option<T>` variants): `String`, `i64`, `f64`,
-/// `bool`, `UserId`, `ChannelId`, `RoleId`, `AttachmentId`, `GenericId` (with
+/// Supported field types (and `Option<T>` variants): `String`, `Duration` (typed
+/// as text such as `1h30m`), `i64`, `f64`, `bool`, `UserId`, `ChannelId`, `RoleId`, `AttachmentId`, `GenericId` (with
 /// `#[arg(mentionable)]`), or any `CommandChoice` enum annotated with
 /// `#[arg(choice)]`.
 ///
@@ -58,6 +59,121 @@ pub fn derive_subcommands(input: TokenStream) -> TokenStream {
         .into()
 }
 
+/// Derive `cordex_interactions::CustomId` for a struct with named fields (or
+/// none), stored in the `custom_id` of a button, select menu or modal.
+///
+/// `#[custom_id(prefix = "...")]` is required: it routes the click, and
+/// changing it breaks buttons on old messages. Every field type must
+/// implement `CustomIdField`; adding, removing or reordering fields also
+/// invalidates old messages.
+#[proc_macro_derive(CustomId, attributes(custom_id))]
+pub fn derive_custom_id(input: TokenStream) -> TokenStream {
+    let input = parse_macro_input!(input as DeriveInput);
+    expand_custom_id(&input)
+        .unwrap_or_else(syn::Error::into_compile_error)
+        .into()
+}
+
+/// Whether the crate being compiled names `package` in its `Cargo.toml`.
+fn manifest_names(package: &str) -> bool {
+    std::env::var_os("CARGO_MANIFEST_DIR")
+        .map(|dir| std::path::Path::new(&dir).join("Cargo.toml"))
+        .and_then(|path| std::fs::read_to_string(path).ok())
+        .is_some_and(|manifest| {
+            manifest
+                .lines()
+                .map(|line| line.split('#').next().unwrap_or_default())
+                .any(|line| line.contains(package))
+        })
+}
+
+/// Path of `cordex-interactions`: direct when the crate depends on it,
+/// otherwise through the `cordex` facade.
+fn interactions_path() -> proc_macro2::TokenStream {
+    if manifest_names("cordex-interactions") {
+        quote!(::cordex_interactions)
+    } else {
+        quote!(::cordex::interactions)
+    }
+}
+
+/// Like [`interactions_path`], for `cordex-model`.
+fn model_path() -> proc_macro2::TokenStream {
+    if manifest_names("cordex-model") {
+        quote!(::cordex_model)
+    } else {
+        quote!(::cordex::model)
+    }
+}
+
+fn expand_custom_id(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
+    let ident = &input.ident;
+    let fields = match &input.data {
+        Data::Struct(data) => match &data.fields {
+            Fields::Named(named) => named.named.iter().collect::<Vec<_>>(),
+            Fields::Unit => Vec::new(),
+            Fields::Unnamed(_) => {
+                return Err(syn::Error::new_spanned(
+                    ident,
+                    "CustomId requires named fields",
+                ));
+            }
+        },
+        _ => {
+            return Err(syn::Error::new_spanned(
+                ident,
+                "CustomId can only be derived for structs",
+            ));
+        }
+    };
+
+    let mut prefix: Option<syn::LitStr> = None;
+    for attr in &input.attrs {
+        if attr.path().is_ident("custom_id") {
+            attr.parse_nested_meta(|meta| {
+                if !meta.path.is_ident("prefix") {
+                    return Err(meta.error("expected `prefix = \"...\"`"));
+                }
+                prefix = Some(meta.value()?.parse()?);
+                Ok(())
+            })?;
+        }
+    }
+    let prefix = prefix.ok_or_else(|| {
+        syn::Error::new_spanned(ident, "CustomId needs #[custom_id(prefix = \"...\")]")
+    })?;
+    if prefix.value().is_empty() || prefix.value().chars().count() > 100 {
+        return Err(syn::Error::new_spanned(
+            &prefix,
+            "the prefix must be 1 to 100 characters",
+        ));
+    }
+
+    let krate = interactions_path();
+    let names: Vec<_> = fields.iter().filter_map(|f| f.ident.as_ref()).collect();
+    let raw: Vec<_> = (0..names.len())
+        .map(|i| quote::format_ident!("field_{i}"))
+        .collect();
+    Ok(quote! {
+        impl #krate::CustomId for #ident {
+            const PREFIX: &'static str = #prefix;
+
+            fn to_fields(&self) -> ::std::vec::Vec<::std::string::String> {
+                ::std::vec![#(#krate::CustomIdField::to_field(&self.#names)),*]
+            }
+
+            fn from_fields(fields: &[&str]) -> ::core::option::Option<Self> {
+                let [#(#raw),*] = fields else {
+                    return ::core::option::Option::None;
+                };
+                ::core::option::Option::Some(Self {
+                    #(#names: #krate::CustomIdField::from_field(#raw)?),*
+                })
+            }
+        }
+    })
+}
+
 fn expand_command_choice(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStream> {
     let ident = &input.ident;
     let Data::Enum(data_enum) = &input.data else {
@@ -67,6 +183,7 @@ fn expand_command_choice(input: &DeriveInput) -> syn::Result<proc_macro2::TokenS
         ));
     };
 
+    let krate = interactions_path();
     let mut choice_exprs = Vec::with_capacity(data_enum.variants.len());
     let mut match_arms = Vec::with_capacity(data_enum.variants.len());
 
@@ -101,7 +218,7 @@ fn expand_command_choice(input: &DeriveInput) -> syn::Result<proc_macro2::TokenS
         }
 
         choice_exprs.push(quote! {
-            ::cordex_interactions::Choice::string(#display_name, #wire_value)
+            #krate::Choice::string(#display_name, #wire_value)
         });
         match_arms.push(quote! {
             #wire_value => ::core::option::Option::Some(Self::#v_ident)
@@ -109,8 +226,8 @@ fn expand_command_choice(input: &DeriveInput) -> syn::Result<proc_macro2::TokenS
     }
 
     Ok(quote! {
-        impl ::cordex_interactions::CommandChoice for #ident {
-            fn choices() -> ::std::vec::Vec<::cordex_interactions::Choice> {
+        impl #krate::CommandChoice for #ident {
+            fn choices() -> ::std::vec::Vec<#krate::Choice> {
                 ::std::vec![#(#choice_exprs),*]
             }
 
@@ -140,6 +257,8 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
         ));
     };
 
+    let krate = interactions_path();
+    let model = model_path();
     let mut option_exprs = Vec::with_capacity(named.named.len());
     let mut field_inits = Vec::with_capacity(named.named.len());
 
@@ -261,13 +380,13 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
         let ct_suffix = if channel_types.is_empty() {
             quote! {}
         } else {
-            quote! { .channel_types([#(::cordex_model::channel::ChannelType::#channel_types),*]) }
+            quote! { .channel_types([#(#model::channel::ChannelType::#channel_types),*]) }
         };
 
         if is_choice {
             option_exprs.push(quote! {
-                ::cordex_interactions::CommandOption::string(#opt_name, #description)
-                    .choices(<#inner_ty as ::cordex_interactions::CommandChoice>::choices())
+                #krate::CommandOption::string(#opt_name, #description)
+                    .choices(<#inner_ty as #krate::CommandChoice>::choices())
                     #req_suffix
             });
             if is_opt {
@@ -275,8 +394,8 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                     #f_ident: match options.string_opt(#opt_name)? {
                         ::core::option::Option::Some(raw) => {
                             ::core::option::Option::Some(
-                                <#inner_ty as ::cordex_interactions::CommandChoice>::from_choice_value(raw)
-                                    .ok_or_else(|| ::cordex_interactions::InteractionError::InvalidCommand(
+                                <#inner_ty as #krate::CommandChoice>::from_choice_value(raw)
+                                    .ok_or_else(|| #krate::InteractionError::InvalidCommand(
                                         ::std::format!("invalid choice `{raw}` for option `{}`", #opt_name).into()
                                     ))?
                             )
@@ -288,8 +407,8 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 field_inits.push(quote! {
                     #f_ident: {
                         let raw = options.string(#opt_name)?;
-                        <#inner_ty as ::cordex_interactions::CommandChoice>::from_choice_value(raw)
-                            .ok_or_else(|| ::cordex_interactions::InteractionError::InvalidCommand(
+                        <#inner_ty as #krate::CommandChoice>::from_choice_value(raw)
+                            .ok_or_else(|| #krate::InteractionError::InvalidCommand(
                                 ::std::format!("invalid choice `{raw}` for option `{}`", #opt_name).into()
                             ))?
                     }
@@ -300,20 +419,20 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
 
         if is_mentionable {
             option_exprs.push(quote! {
-                ::cordex_interactions::CommandOption::mentionable(#opt_name, #description) #req_suffix
+                #krate::CommandOption::mentionable(#opt_name, #description) #req_suffix
             });
             let parse_expr = if is_opt {
                 quote! {
                     options.mentionable_opt(#opt_name)?.map(|m| match m {
-                        ::cordex_interactions::Mentionable::User(u) => u.user.id.cast(),
-                        ::cordex_interactions::Mentionable::Role(r) => r.id.cast(),
+                        #krate::Mentionable::User(u) => u.user.id.cast(),
+                        #krate::Mentionable::Role(r) => r.id.cast(),
                     })
                 }
             } else {
                 quote! {
                     match options.mentionable(#opt_name)? {
-                        ::cordex_interactions::Mentionable::User(u) => u.user.id.cast(),
-                        ::cordex_interactions::Mentionable::Role(r) => r.id.cast(),
+                        #krate::Mentionable::User(u) => u.user.id.cast(),
+                        #krate::Mentionable::Role(r) => r.id.cast(),
                     }
                 }
             };
@@ -324,15 +443,23 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
         let type_name = last_segment_name(inner_ty).unwrap_or_default();
         let (opt_ctor, parse_expr) = match type_name.as_str() {
             "String" => (
-                quote! { ::cordex_interactions::CommandOption::string(#opt_name, #description) #req_suffix #min_len_suffix #max_len_suffix #auto_suffix },
+                quote! { #krate::CommandOption::string(#opt_name, #description) #req_suffix #min_len_suffix #max_len_suffix #auto_suffix },
                 if is_opt {
                     quote! { options.string_opt(#opt_name)?.map(::std::borrow::ToOwned::to_owned) }
                 } else {
                     quote! { options.string(#opt_name)?.to_owned() }
                 },
             ),
+            "Duration" => (
+                quote! { #krate::CommandOption::string(#opt_name, #description) #req_suffix #auto_suffix },
+                if is_opt {
+                    quote! { options.duration_opt(#opt_name)? }
+                } else {
+                    quote! { options.duration(#opt_name)? }
+                },
+            ),
             "i64" => (
-                quote! { ::cordex_interactions::CommandOption::integer(#opt_name, #description) #req_suffix #min_int_suffix #max_int_suffix #auto_suffix },
+                quote! { #krate::CommandOption::integer(#opt_name, #description) #req_suffix #min_int_suffix #max_int_suffix #auto_suffix },
                 if is_opt {
                     quote! { options.integer_opt(#opt_name)? }
                 } else {
@@ -340,7 +467,7 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 },
             ),
             "f64" => (
-                quote! { ::cordex_interactions::CommandOption::number(#opt_name, #description) #req_suffix #min_num_suffix #max_num_suffix #auto_suffix },
+                quote! { #krate::CommandOption::number(#opt_name, #description) #req_suffix #min_num_suffix #max_num_suffix #auto_suffix },
                 if is_opt {
                     quote! { options.number_opt(#opt_name)? }
                 } else {
@@ -348,7 +475,7 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 },
             ),
             "bool" => (
-                quote! { ::cordex_interactions::CommandOption::boolean(#opt_name, #description) #req_suffix },
+                quote! { #krate::CommandOption::boolean(#opt_name, #description) #req_suffix },
                 if is_opt {
                     quote! { options.boolean_opt(#opt_name)? }
                 } else {
@@ -356,7 +483,7 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 },
             ),
             "UserId" => (
-                quote! { ::cordex_interactions::CommandOption::user(#opt_name, #description) #req_suffix },
+                quote! { #krate::CommandOption::user(#opt_name, #description) #req_suffix },
                 if is_opt {
                     quote! { options.user_id_opt(#opt_name)? }
                 } else {
@@ -364,7 +491,7 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 },
             ),
             "ChannelId" => (
-                quote! { ::cordex_interactions::CommandOption::channel(#opt_name, #description) #req_suffix #ct_suffix },
+                quote! { #krate::CommandOption::channel(#opt_name, #description) #req_suffix #ct_suffix },
                 if is_opt {
                     quote! { options.channel_id_opt(#opt_name)? }
                 } else {
@@ -372,7 +499,7 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 },
             ),
             "RoleId" => (
-                quote! { ::cordex_interactions::CommandOption::role(#opt_name, #description) #req_suffix },
+                quote! { #krate::CommandOption::role(#opt_name, #description) #req_suffix },
                 if is_opt {
                     quote! { options.role_id_opt(#opt_name)? }
                 } else {
@@ -380,7 +507,7 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
                 },
             ),
             "AttachmentId" => (
-                quote! { ::cordex_interactions::CommandOption::attachment(#opt_name, #description) #req_suffix },
+                quote! { #krate::CommandOption::attachment(#opt_name, #description) #req_suffix },
                 if is_opt {
                     quote! { options.attachment_opt(#opt_name)?.map(|a| a.id) }
                 } else {
@@ -390,7 +517,7 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
             _ => {
                 return Err(syn::Error::new_spanned(
                     inner_ty,
-                    "unsupported CommandArgs field type (expected String, i64, f64, bool, UserId, ChannelId, RoleId, AttachmentId, #[arg(mentionable)], or #[arg(choice)])",
+                    "unsupported CommandArgs field type (expected String, Duration, i64, f64, bool, UserId, ChannelId, RoleId, AttachmentId, #[arg(mentionable)], or #[arg(choice)])",
                 ));
             }
         };
@@ -400,14 +527,14 @@ fn expand_command_args(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStr
     }
 
     Ok(quote! {
-        impl ::cordex_interactions::CommandArgs for #ident {
-            fn options() -> ::std::vec::Vec<::cordex_interactions::CommandOption> {
+        impl #krate::CommandArgs for #ident {
+            fn options() -> ::std::vec::Vec<#krate::CommandOption> {
                 ::std::vec![#(#option_exprs),*]
             }
 
             fn from_options(
-                options: &::cordex_interactions::CommandOptions<'_>,
-            ) -> ::core::result::Result<Self, ::cordex_interactions::InteractionError> {
+                options: &#krate::CommandOptions<'_>,
+            ) -> ::core::result::Result<Self, #krate::InteractionError> {
                 ::core::result::Result::Ok(Self {
                     #(#field_inits,)*
                 })
@@ -425,6 +552,7 @@ fn expand_subcommands(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStre
         ));
     };
 
+    let krate = interactions_path();
     let mut sub_exprs = Vec::with_capacity(data_enum.variants.len());
     let mut match_arms = Vec::with_capacity(data_enum.variants.len());
 
@@ -456,7 +584,7 @@ fn expand_subcommands(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStre
         match &variant.fields {
             Fields::Unit => {
                 sub_exprs.push(quote! {
-                    ::cordex_interactions::CommandOption::subcommand(#sub_name, #description)
+                    #krate::CommandOption::subcommand(#sub_name, #description)
                 });
                 match_arms.push(quote! {
                     #sub_name => ::core::result::Result::Ok(Self::#v_ident)
@@ -466,8 +594,8 @@ fn expand_subcommands(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStre
                 let inner_ty = &unnamed.unnamed[0].ty;
                 sub_exprs.push(quote! {
                     {
-                        let mut sub = ::cordex_interactions::CommandOption::subcommand(#sub_name, #description);
-                        for opt in <#inner_ty as ::cordex_interactions::CommandArgs>::options() {
+                        let mut sub = #krate::CommandOption::subcommand(#sub_name, #description);
+                        for opt in <#inner_ty as #krate::CommandArgs>::options() {
                             sub = sub.option(opt);
                         }
                         sub
@@ -475,7 +603,7 @@ fn expand_subcommands(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStre
                 });
                 match_arms.push(quote! {
                     #sub_name => ::core::result::Result::Ok(Self::#v_ident(
-                        <#inner_ty as ::cordex_interactions::CommandArgs>::from_options(options)?
+                        <#inner_ty as #krate::CommandArgs>::from_options(options)?
                     ))
                 });
             }
@@ -489,24 +617,24 @@ fn expand_subcommands(input: &DeriveInput) -> syn::Result<proc_macro2::TokenStre
     }
 
     Ok(quote! {
-        impl ::cordex_interactions::Subcommands for #ident {
-            fn subcommands() -> ::std::vec::Vec<::cordex_interactions::CommandOption> {
+        impl #krate::Subcommands for #ident {
+            fn subcommands() -> ::std::vec::Vec<#krate::CommandOption> {
                 ::std::vec![#(#sub_exprs),*]
             }
 
             fn from_options(
-                options: &::cordex_interactions::CommandOptions<'_>,
-            ) -> ::core::result::Result<Self, ::cordex_interactions::InteractionError> {
+                options: &#krate::CommandOptions<'_>,
+            ) -> ::core::result::Result<Self, #krate::InteractionError> {
                 let path = options.subcommand();
                 let name = path.last().copied().ok_or_else(|| {
-                    ::cordex_interactions::InteractionError::InvalidCommand(
+                    #krate::InteractionError::InvalidCommand(
                         "missing subcommand".into(),
                     )
                 })?;
                 match name {
                     #(#match_arms,)*
                     other => ::core::result::Result::Err(
-                        ::cordex_interactions::InteractionError::InvalidCommand(
+                        #krate::InteractionError::InvalidCommand(
                             ::std::format!("unknown subcommand `{other}`").into(),
                         ),
                     ),

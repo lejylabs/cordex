@@ -1,5 +1,6 @@
 #![doc = include_str!("../README.md")]
 
+pub mod autocomplete;
 pub mod command;
 pub mod custom_id;
 pub mod derive;
@@ -11,13 +12,15 @@ pub mod reply;
 #[cfg(feature = "server")]
 pub mod server;
 pub mod sync;
+pub mod typed_id;
 pub mod v2;
 #[cfg(feature = "verify")]
 pub mod verify;
 
+pub use autocomplete::rank_choices;
 pub use command::{Choice, Command, CommandOption};
 #[cfg(feature = "macros")]
-pub use cordex_macros::{CommandArgs, CommandChoice, Subcommands};
+pub use cordex_macros::{CommandArgs, CommandChoice, CustomId, Subcommands};
 pub use custom_id::{CustomIdError, CustomIdSigner, SignedCustomId};
 pub use derive::{CommandArgs, CommandChoice, Subcommands};
 pub use error::InteractionError;
@@ -28,6 +31,7 @@ pub use reply::Reply;
 #[cfg(feature = "server")]
 pub use server::{InteractionEndpoint, InteractionEndpointBuilder};
 pub use sync::{SyncReport, dev_guild_id_from_env, diff_commands};
+pub use typed_id::{CustomId, CustomIdField};
 pub use v2::{LayoutBuilder, LayoutError};
 #[cfg(feature = "verify")]
 pub use verify::{

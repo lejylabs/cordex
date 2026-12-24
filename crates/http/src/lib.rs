@@ -22,8 +22,8 @@ mod validate;
 
 pub use client::{AuthScheme, Client, ClientBuilder, ClientMetrics, DEFAULT_BASE_URL, USER_AGENT};
 pub use endpoint::{
-    CommandBody, CommandPayload, CreateMessage, EditMessage, ExecuteWebhook, GetChannelMessages,
-    InteractionClient, MessageHistory,
+    AuditLogEntries, BanList, CommandBody, CommandPayload, CreateMessage, EditMessage,
+    ExecuteWebhook, GetChannelMessages, InteractionClient, MessageHistory,
 };
 pub use error::{DiscordErrorCode, HttpError, flatten_discord_errors};
 #[cfg(not(target_arch = "wasm32"))]

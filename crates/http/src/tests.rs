@@ -1414,3 +1414,76 @@ async fn messages_iter_paginates_backwards_with_limit() {
     assert_eq!(ids, vec![200, 199]);
     assert_eq!(calls.load(Ordering::SeqCst), 1);
 }
+
+/// Client that answers with `pages` in order and records every query string.
+fn paged_client(pages: &'static [&'static str]) -> (Client, Arc<Mutex<Vec<String>>>) {
+    let queries = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&queries);
+    let client = Client::builder("t")
+        .transport(Arc::new(FnTransport::new(
+            move |req: http::Request<Bytes>| {
+                let mut seen = seen.lock();
+                let page = pages.get(seen.len()).copied().unwrap_or("[]");
+                seen.push(req.uri().query().unwrap_or("").to_owned());
+                async move { Ok(ok_json(page)) }
+            },
+        )))
+        .build()
+        .unwrap();
+    (client, queries)
+}
+
+#[tokio::test]
+async fn bans_iter_moves_the_cursor_and_respects_the_limit() {
+    let (client, queries) = paged_client(&[
+        r#"[{"reason":null,"user":{"id":"7","username":"a","discriminator":"0","avatar":null}},
+            {"reason":"spam","user":{"id":"9","username":"b","discriminator":"0","avatar":null}}]"#,
+    ]);
+    let guild = cordex_model::id::Id::new(5).unwrap();
+    let mut bans = client.bans_iter(guild).limit(2);
+    assert_eq!(bans.next().await.unwrap().unwrap().user.id.get(), 7);
+    assert_eq!(bans.next().await.unwrap().unwrap().user.id.get(), 9);
+    assert!(bans.next().await.is_none());
+    assert_eq!(*queries.lock(), ["limit=2&after=1"]);
+
+    // Without a limit a short page is the last one.
+    let (client, queries) = paged_client(&["[]"]);
+    let mut bans = client
+        .bans_iter(guild)
+        .after(cordex_model::id::Id::new(9).unwrap());
+    assert!(bans.next().await.is_none());
+    assert!(bans.next().await.is_none());
+    assert_eq!(*queries.lock(), ["limit=1000&after=9"]);
+}
+
+#[tokio::test]
+async fn audit_log_iter_keeps_filters_on_every_page() {
+    let page: &'static str = Box::leak(
+        json!({"audit_log_entries": (0..100).map(|i| json!({
+            "id": (1000 - i).to_string(), "action_type": 22, "target_id": null, "user_id": "3"
+        })).collect::<Vec<_>>()})
+        .to_string()
+        .into_boxed_str(),
+    );
+    let pages: &'static [&'static str] = Box::leak(Box::new([page, r#"{"audit_log_entries":[]}"#]));
+    let (client, queries) = paged_client(pages);
+    let mut log = client
+        .audit_log_iter(cordex_model::id::Id::new(5).unwrap())
+        .user_id(cordex_model::id::Id::new(3).unwrap())
+        .action_type(cordex_model::audit_log::AuditLogEvent::MemberBanAdd);
+    let mut ids = Vec::new();
+    while let Some(entry) = log.next().await {
+        ids.push(entry.unwrap().id.get());
+    }
+    assert_eq!(ids.len(), 100);
+    assert_eq!((ids[0], ids[99]), (1000, 901));
+    let queries = queries.lock();
+    assert_eq!(queries.len(), 2);
+    assert!(
+        queries
+            .iter()
+            .all(|q| q.contains("user_id=3") && q.contains("action_type=22"))
+    );
+    assert!(!queries[0].contains("before"), "{queries:?}");
+    assert!(queries[1].contains("before=901"), "{queries:?}");
+}

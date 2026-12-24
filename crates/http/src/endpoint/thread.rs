@@ -351,7 +351,7 @@ impl CreateForumThread {
         Ok(self)
     }
 
-    /// Message flags for the starter message (`SUPPRESS_EMBEDS`, `IS_COMPONENTS_V2`, Ã¢â‚¬Â¦).
+    /// Message flags for the starter message (`SUPPRESS_EMBEDS`, `IS_COMPONENTS_V2`, …).
     #[must_use]
     pub fn flags(mut self, flags: MessageFlags) -> Self {
         self.message.flags = Some(flags);
@@ -459,7 +459,7 @@ fn thread_name_len(name: &str) -> Result<(), HttpError> {
         Ok(())
     } else {
         Err(HttpError::validation(
-            format!("thread name is {n} characters; must be 1Ã¢â‚¬â€œ100").into_boxed_str(),
+            format!("thread name is {n} characters; must be 1–100").into_boxed_str(),
         ))
     }
 }

@@ -77,7 +77,21 @@ async fn help(ctx: CommandContext) -> cordex::Result<()> {
 }
 ```
 
-`paginate` renders `◀` / `1 / N` / `▶` buttons, restricts navigation to the invoking user, and disables the buttons once the timeout expires.
+`paginate` renders `◀` / `1 / N` / `▶` buttons below the page's own components, restricts navigation to the invoking user, and disables the buttons once the timeout expires. `Paginator` adds jump buttons, own labels, and pages that are built only when somebody opens them:
+
+```rust,no_run
+use std::time::Duration;
+use cordex::prelude::*;
+
+async fn leaderboard(ctx: CommandContext) -> cordex::Result<()> {
+    Paginator::new(Duration::from_secs(60))
+        .jump_buttons(true)
+        .run_lazy(&ctx, 200, |page| async move {
+            Ok(Reply::new(format!("Places {} and below", page * 10 + 1)))
+        })
+        .await
+}
+```
 
 ## Shared state, hooks & graceful shutdown
 
@@ -145,6 +159,9 @@ For common gateway events you do not need a manual `on_event` match:
 - **Dynamic component & modal routing:**
   - `Bot::on_button_prefix("ticket_close_", |ctx| ...)` with `ctx.matched_tail()`
   - `Bot::on_button_pattern("ticket:{action}:{id}", |ctx| ...)` with `ctx.param("action")` and `ctx.param_id::<ChannelMarker>("id")` (also available as `on_component_prefix`, `on_component_pattern`, `on_modal_prefix`, `on_modal_pattern`)
+- **Typed `custom_id`s:** derive `CustomId` (`macros` feature) on a struct, put `id.to_custom_id()?` into the button and handle it with `Bot::on_typed_button(|ctx, id: MyButton| ...)`. The values live in the button itself, so it keeps working after a restart. Buttons that no longer fit the struct are answered with a short notice.
+- **Scheduled tasks:** `Bot::every(interval, ...)`, `Bot::daily_at(8, 30, ...)` (UTC), and `Bot::background(...)`.
+- **Tracing:** handlers run in a `tracing` span with the command or `custom_id`, server, user and shard, so every log line inside a handler shows where it came from.
 - **Command-level cooldowns:** `Bot::command_with_cooldown(cmd, Duration::from_secs(5), CooldownScope::User, handler)` (customize the message with `Bot::cooldown_message(...)`).
 - **Modular bots (`BotModule`):** Split commands, component handlers, events, and module-scoped `before_command` guards into separate files and attach them with `Bot::mount(moderation::module())`.
 - **Shortcuts & presets:** `Bot::from_env()?` reads `DISCORD_TOKEN` with a clear error message, `Embed::success` / `error` / `info` / `warn` + `colors::BLURPLE` build styled embeds, and short ID aliases (`GuildId`, `ChannelId`, `UserId`, `RoleId`, `MessageId`, …) are re-exported in `cordex::prelude`.

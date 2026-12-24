@@ -448,6 +448,11 @@ impl Choice {
         }
     }
 
+    /// Name shown to the user.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
     /// Localized choice name.
     #[must_use]
     pub fn localization(mut self, locale: impl AsRef<str>, name: impl AsRef<str>) -> Self {

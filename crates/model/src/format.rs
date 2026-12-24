@@ -1,4 +1,7 @@
-//! Discord message splitting (codeblock-aware) and markdown/mention escaping.
+//! Discord message splitting (codeblock-aware) and markdown/mention escaping, plus
+//! parsing of human-written durations.
+
+use std::time::Duration;
 
 /// Default Discord message content limit (2000 Unicode scalar values).
 pub const MESSAGE_LIMIT: usize = 2000;
@@ -86,6 +89,48 @@ pub fn escape_mentions(input: &str) -> String {
         .replace("<@", "<\u{200B}@")
 }
 
+/// Parse a human-written duration such as `"90s"`, `"1h30m"` or `"2d 4h"`.
+///
+/// Units: `w`, `d`, `h`, `m`, `s` (also written out, e.g. `10 minutes`; case
+/// does not matter). Every number needs a unit. Returns `None` for anything
+/// else, including an empty string and durations that overflow.
+///
+/// ```
+/// use std::time::Duration;
+/// use cordex_model::parse_duration;
+///
+/// assert_eq!(parse_duration("1h30m"), Some(Duration::from_secs(5400)));
+/// assert_eq!(parse_duration("10"), None);
+/// ```
+pub fn parse_duration(input: &str) -> Option<Duration> {
+    let mut rest = input.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    let mut total = 0_u64;
+    while !rest.is_empty() {
+        let digits = rest
+            .find(|c: char| !c.is_ascii_digit())
+            .filter(|end| *end > 0)?;
+        let amount: u64 = rest[..digits].parse().ok()?;
+        rest = rest[digits..].trim_start();
+        let end = rest
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        let seconds = match rest[..end].to_ascii_lowercase().as_str() {
+            "w" | "week" | "weeks" => 604_800,
+            "d" | "day" | "days" => 86_400,
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3_600,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            _ => return None,
+        };
+        total = total.checked_add(amount.checked_mul(seconds)?)?;
+        rest = rest[end..].trim_start();
+    }
+    Some(Duration::from_secs(total))
+}
+
 fn find_split_point(s: &str, max_chars: usize) -> usize {
     let mut limit_byte = s.len();
     for (count, (idx, _)) in s.char_indices().enumerate() {
@@ -156,5 +201,20 @@ mod tests {
         assert_eq!(escape_markdown("*bold* _it_"), "\\*bold\\* \\_it\\_");
         assert!(!escape_mentions("hi @everyone <@123>").contains("@everyone"));
         assert!(!escape_mentions("hi @everyone <@123>").contains("<@123>"));
+    }
+
+    #[test]
+    fn durations_parse_and_reject_garbage() {
+        let secs = |s: &str| parse_duration(s).map(|d| d.as_secs());
+        assert_eq!(secs("90s"), Some(90));
+        assert_eq!(secs(" 1h30m "), Some(5400));
+        assert_eq!(secs("2D 4h"), Some(187_200));
+        assert_eq!(secs("10 minutes"), Some(600));
+        assert_eq!(secs("0s"), Some(0));
+        for bad in ["", " ", "10", "h", "1x", "1h30", "-5m", "1.5h", "5m!", "5ü"] {
+            assert_eq!(secs(bad), None, "{bad:?}");
+        }
+        assert_eq!(secs("99999999999999999999s"), None);
+        assert_eq!(secs("18446744073709551615w"), None);
     }
 }

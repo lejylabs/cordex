@@ -19,6 +19,9 @@ pub mod backfill;
 #[cfg(feature = "bot")]
 pub mod bot;
 
+mod error;
+pub use error::ResultExt;
+
 #[cfg(feature = "gateway")]
 pub use cordex_gateway as gateway;
 #[cfg(feature = "http")]
@@ -72,6 +75,21 @@ pub enum Error {
     MissingEntitlement(cordex_model::id::Id<cordex_model::id::marker::SkuMarker>),
     /// The command or interaction is restricted to bot owners.
     OwnerOnly,
+    /// The command already runs as often as
+    /// [`CommandRules::max_concurrent`](crate::bot::CommandRules::max_concurrent) allows.
+    AlreadyRunning,
+    /// Building or reading a typed `custom_id` failed.
+    #[cfg(feature = "interactions")]
+    CustomId(cordex_interactions::CustomIdError),
+    /// Error with a text for the user (see [`Error::user`]).
+    User {
+        /// Text sent to the user.
+        message: Box<str>,
+        /// What caused it, if anything.
+        source: Option<Box<dyn StdError + Send + Sync>>,
+    },
+    /// Error of another crate (see [`Error::other`]).
+    Other(Box<dyn StdError + Send + Sync>),
 }
 
 /// `Result` with the facade [`Error`].
@@ -111,6 +129,11 @@ impl fmt::Display for Error {
                 write!(f, "missing required entitlement for SKU `{sku_id}`")
             }
             Self::OwnerOnly => f.write_str("this action is restricted to bot owners"),
+            Self::AlreadyRunning => f.write_str("the command is already running"),
+            #[cfg(feature = "interactions")]
+            Self::CustomId(err) => fmt::Display::fmt(err, f),
+            Self::User { message, .. } => f.write_str(message),
+            Self::Other(err) => fmt::Display::fmt(err, f),
         }
     }
 }
@@ -130,13 +153,18 @@ impl StdError for Error {
             #[cfg(feature = "lavalink")]
             Self::Lavalink(err) => Some(err),
             Self::Embed(err) => Some(err),
+            #[cfg(feature = "interactions")]
+            Self::CustomId(err) => Some(err),
+            Self::User { source, .. } => source.as_deref().map(|s| s as _),
+            Self::Other(err) => Some(&**err),
             Self::MissingEnv(_)
             | Self::MissingPermission { .. }
             | Self::GuildOnly
             | Self::NsfwOnly
             | Self::MissingRole(_)
             | Self::MissingEntitlement(_)
-            | Self::OwnerOnly => None,
+            | Self::OwnerOnly
+            | Self::AlreadyRunning => None,
         }
     }
 }
@@ -150,6 +178,20 @@ impl From<cordex_model::ParseError> for Error {
 impl From<cordex_model::EmbedError> for Error {
     fn from(err: cordex_model::EmbedError) -> Self {
         Self::Embed(err)
+    }
+}
+
+/// Errors of handlers written with `Box<dyn Error>` convert with `?`.
+impl From<Box<dyn StdError + Send + Sync>> for Error {
+    fn from(err: Box<dyn StdError + Send + Sync>) -> Self {
+        Self::Other(err)
+    }
+}
+
+#[cfg(feature = "interactions")]
+impl From<cordex_interactions::CustomIdError> for Error {
+    fn from(err: cordex_interactions::CustomIdError) -> Self {
+        Self::CustomId(err)
     }
 }
 
@@ -190,7 +232,7 @@ impl From<cordex_lavalink::LavalinkError> for Error {
 
 /// The types most bots need: `use cordex::prelude::*;`.
 pub mod prelude {
-    pub use crate::{Error, Result};
+    pub use crate::{Error, Result, ResultExt};
     pub use cordex_model::auto_moderation::{
         AutoModerationAction, AutoModerationActionExecution, AutoModerationActionType,
         AutoModerationEventType, AutoModerationRule, AutoModerationTriggerType, KeywordPresetType,
@@ -209,14 +251,15 @@ pub mod prelude {
         ApplicationId, AttachmentId, Channel, ChannelId, CommandId, EmojiId, Guild, GuildId, Id,
         InteractionId, Locale, Member, Message, MessageId, Permissions, Role, RoleId, Timestamp,
         TimestampStyle, Token, User, UserId, WebhookId, escape_markdown, escape_mentions,
-        parse_webhook_url, split_message, split_message_2000, split_message_4096,
+        parse_duration, parse_webhook_url, split_message, split_message_2000, split_message_4096,
     };
 
     #[cfg(feature = "bot")]
     pub use crate::bot::{
-        AutocompleteContext, Bot, BotModule, CommandContext, ComponentContext, Context,
-        CooldownScope, Cooldowns, EventContext, MessageContext, ModalContext, Next, ReadyContext,
-        SchedulerHandle, ShutdownToken,
+        AutocompleteContext, Bot, BotModule, CommandContext, CommandRules, ComponentContext,
+        Context, CooldownScope, Cooldowns, EventContext, InteractionErrorContext, MessageContext,
+        ModalContext, Next, Paginator, PrefixArg, PrefixArgs, PrefixCommand, PrefixContext,
+        ReadyContext, SchedulerHandle, ShutdownToken,
     };
     #[cfg(feature = "cache")]
     pub use cordex_cache::{CacheConfig, CacheParts, CachePolicy, InMemoryCache, ResourceType};
@@ -228,8 +271,9 @@ pub mod prelude {
     pub use cordex_http::{Client, InteractionClient};
     #[cfg(feature = "interactions")]
     pub use cordex_interactions::{
-        Choice, Command, CommandOption, CommandOptions, CustomIdSigner, InteractionHandle,
-        LayoutBuilder, Modal, Reply, SignedCustomId, SyncReport,
+        Choice, Command, CommandArgs, CommandChoice, CommandOption, CommandOptions, CustomId,
+        CustomIdField, CustomIdSigner, InteractionHandle, LayoutBuilder, Modal, Reply,
+        SignedCustomId, Subcommands, SyncReport, rank_choices,
     };
     #[cfg(feature = "voice")]
     pub use cordex_voice::{

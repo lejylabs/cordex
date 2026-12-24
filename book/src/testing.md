@@ -8,7 +8,7 @@ Add `cordex-test` under `[dev-dependencies]`:
 
 ```toml
 [dev-dependencies]
-cordex-test = "0.3.4"
+cordex-test = "0.3.5"
 ```
 
 ## Testing Commands, Components & Modals
@@ -38,7 +38,7 @@ async fn greet_command_replies_ephemerally() -> Result<(), Box<dyn std::error::E
 ```
 
 Available builders and assertions:
-- `harness.slash(...)`, `click_button(...)`, `submit_modal(...)`, `trigger_autocomplete(...)`, `send_message(...)`
+- `harness.slash(...)` (`.in_dm()` for direct messages), `click_button(...)`, `submit_modal(...)`, `trigger_autocomplete(...)`, `send_message(...)`
 - `seed_guild(...)`, `seed_channel(...)`, `seed_user(...)`, `seed_member(...)`
 - `assert_replied`, `assert_ephemeral`, `assert_deferred`, `assert_modal`, `assert_autocomplete_choices`, `assert_sent_message`
 - `harness.mock_http().inject_error(StatusCode::FORBIDDEN, 50013, "Missing Permissions")`
