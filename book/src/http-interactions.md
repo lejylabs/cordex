@@ -7,7 +7,7 @@ Instead of (or alongside) a gateway connection, Discord can POST interactions to
 Enable `interactions-server` on `cordex`:
 
 ```toml
-cordex = { version = "0.3.5", default-features = false, features = ["interactions-server"] }
+cordex = { version = "0.3.6", default-features = false, features = ["interactions-server"] }
 ```
 
 `InteractionEndpoint` enforces:
@@ -33,7 +33,7 @@ Use `cordex-axum` to mount Discord HTTP interactions on an existing Axum router:
 
 ```toml
 [dependencies]
-cordex = { version = "0.3.5", default-features = false, features = ["http", "interactions-verify"] }
+cordex = { version = "0.3.6", default-features = false, features = ["http", "interactions-verify"] }
 serde_json = "1"
 worker = "0.5"
 ```

@@ -3,6 +3,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 
 use cordex_model::channel::{Channel, OverwriteType};
 use cordex_model::emoji::Emoji;
@@ -24,8 +25,12 @@ use cordex_model::user::User;
 use cordex_model::voice::VoiceState;
 use parking_lot::RwLock;
 
-use crate::config::{CacheConfig, CacheParts, ResourceType};
+use crate::config::{CacheConfig, CacheParts, MemberCapPolicy, ResourceType};
 use crate::strip;
+
+mod evict;
+
+use evict::{CachedMember, Clock, Gate, GuildMembers, Insert, UserRefs};
 
 type GuildId = Id<GuildMarker>;
 type ChannelId = Id<ChannelMarker>;
@@ -179,6 +184,13 @@ pub enum PreviousState {
 pub struct InMemoryCache {
     config: RwLock<CacheConfig>,
     current_user: RwLock<Option<Arc<User>>>,
+    /// Known without [`ResourceType::USERS`] too: limits never evict the bot.
+    bot_id: RwLock<Option<UserId>>,
+    clock: Clock,
+    /// [`Clock`] time of the next automatic TTL sweep.
+    next_sweep: AtomicU64,
+    total_gate: Gate,
+    users_gate: Gate,
     guilds: Flat<GuildId, Guild>,
     /// Guild member counts from `GUILD_CREATE`, maintained on member add/remove.
     guild_member_counts: RwLock<IdMap<GuildId, u32>>,
@@ -190,9 +202,9 @@ pub struct InMemoryCache {
     channels: Flat<ChannelId, Channel>,
     threads: Flat<ChannelId, Channel>,
     users: Flat<UserId, User>,
-    /// Number of guilds in `members` referencing each user, for O(1) `release_user`.
-    user_refs: RwLock<IdMap<UserId, u32>>,
-    members: ByGuild<UserId, Member>,
+    /// Number of guilds in `members` referencing each user.
+    user_refs: RwLock<UserRefs>,
+    members: RwLock<IdMap<GuildId, GuildMembers>>,
     roles: ByGuild<Id<RoleMarker>, Role>,
     emojis: ByGuild<Id<EmojiMarker>, Emoji>,
     stickers: ByGuild<Id<StickerMarker>, Sticker>,
@@ -255,7 +267,13 @@ impl InMemoryCache {
         self.threads.write().shrink_to_fit();
         self.users.write().shrink_to_fit();
         self.user_refs.write().shrink_to_fit();
-        shrink_by_guild(&self.members);
+        {
+            let mut members = self.members.write();
+            for guild in members.values_mut() {
+                guild.shrink_to_fit();
+            }
+            members.shrink_to_fit();
+        }
         shrink_by_guild(&self.roles);
         shrink_by_guild(&self.emojis);
         shrink_by_guild(&self.stickers);
@@ -271,61 +289,6 @@ impl InMemoryCache {
             }
             m.shrink_to_fit();
         }
-    }
-
-    /// Evict excess cached members so every guild holds at most
-    /// `max_per_guild` entries, preferring to keep the bot's own user and
-    /// members currently in a voice channel. Releases orphaned users and
-    /// returns the total number of evicted member entries.
-    pub fn prune_members(&self, max_per_guild: usize) -> usize {
-        let bot_id = self.current_user.read().as_ref().map(|u| u.id);
-        let voice_users: IdMap<GuildId, IdSet<UserId>> = self
-            .voice_states
-            .read()
-            .iter()
-            .map(|(&gid, g)| (gid, g.keys().copied().collect()))
-            .collect();
-        let mut evicted_users = Vec::new();
-        {
-            let mut members = self.members.write();
-            for (&gid, guild) in members.iter_mut() {
-                if guild.len() <= max_per_guild {
-                    continue;
-                }
-                let to_remove = guild.len() - max_per_guild;
-                let active_voice = voice_users.get(&gid);
-                let mut candidates: Vec<UserId> = guild
-                    .keys()
-                    .copied()
-                    .filter(|uid| {
-                        bot_id != Some(*uid) && !active_voice.is_some_and(|vs| vs.contains(uid))
-                    })
-                    .take(to_remove)
-                    .collect();
-                if candidates.len() < to_remove {
-                    let remaining = to_remove - candidates.len();
-                    for &uid in guild.keys() {
-                        if bot_id == Some(uid) || candidates.contains(&uid) {
-                            continue;
-                        }
-                        candidates.push(uid);
-                        if candidates.len() >= to_remove || remaining == 0 {
-                            break;
-                        }
-                    }
-                }
-                for uid in candidates {
-                    if guild.remove(&uid).is_some() {
-                        evicted_users.push(uid);
-                    }
-                }
-            }
-        }
-        let count = evicted_users.len();
-        if !evicted_users.is_empty() {
-            self.release_users(&evicted_users);
-        }
-        count
     }
 
     fn apply_config(&self, c: &CacheConfig) {
@@ -359,10 +322,13 @@ impl InMemoryCache {
             *self.current_user.write() = None;
         }
         if c.has(R::MEMBERS) {
-            restrip_by_guild(&self.members, |m| strip::member(m, c));
+            for guild in self.members.write().values_mut() {
+                for entry in guild.values_mut() {
+                    strip::member(Arc::make_mut(&mut entry.member), c);
+                }
+            }
             if let Some(cap) = c.member_cap() {
-                let removed = trim_by_guild_returning(&self.members, cap);
-                self.release_users(&removed);
+                self.prune_members(cap);
             }
         } else {
             self.members.write().clear();
@@ -401,11 +367,15 @@ impl InMemoryCache {
         } else {
             self.messages.write().clear();
         }
+        self.next_sweep
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        self.total_gate.reset();
+        self.users_gate.reset();
+        self.enforce_limits(c);
     }
 
-    /// Apply one gateway event. Events for switched-off resources are
-    /// ignored before any work is done.
-    /// Update the cache from a gateway event.
+    /// Update the cache from a gateway event. Events for switched-off
+    /// resources are ignored before any work is done.
     pub fn update(&self, event: &Event) {
         let _ = self.update_with_previous(event);
     }
@@ -426,6 +396,7 @@ impl InMemoryCache {
         let mut previous = PreviousState::None;
         match event {
             Event::Ready(ready) => {
+                *self.bot_id.write() = Some(ready.user.id);
                 if c.has(R::USERS) {
                     let mut user = ready.user.clone();
                     strip::user(&mut user, c);
@@ -511,8 +482,9 @@ impl InMemoryCache {
                     }
                     // Cascade: drop child threads (and their messages) of the deleted channel.
                     let mut gone_threads = Vec::new();
+                    // Same lock order as `ThreadListSync` and `ThreadDelete`.
+                    let mut threads = self.threads.write();
                     if let Some(set) = self.guild_threads.write().get_mut(&gid) {
-                        let mut threads = self.threads.write();
                         for &tid in set.iter() {
                             if threads
                                 .get(&tid)
@@ -526,6 +498,7 @@ impl InMemoryCache {
                             set.remove(&tid);
                         }
                     }
+                    drop(threads);
                     if !gone_threads.is_empty() {
                         let mut messages = self.messages.write();
                         for tid in gone_threads {
@@ -636,7 +609,7 @@ impl InMemoryCache {
                         .and_then(|g| g.remove(&r.user.id));
                     if let Some(prev) = removed {
                         self.release_users(&[r.user.id]);
-                        previous = PreviousState::Member(prev);
+                        previous = PreviousState::Member(prev.member);
                     }
                 }
                 if c.has(R::GUILDS)
@@ -684,7 +657,7 @@ impl InMemoryCache {
                     && c.has_part(CacheParts::MEMBER_ROLES)
                     && let Some(g) = self.members.write().get_mut(&r.guild_id)
                 {
-                    for member in g.values_mut() {
+                    for CachedMember { member, .. } in g.values_mut() {
                         if member.roles.contains(&r.role_id) {
                             let m = Arc::make_mut(member);
                             m.roles = m
@@ -829,7 +802,7 @@ impl InMemoryCache {
             // members; the invoking member of an interaction is complete.
             Event::InteractionCreate(i) => {
                 if let (Some(gid), Some(member)) = (i.guild_id, i.member.as_deref())
-                    && let Some(user) = member.user.as_ref().or(i.user.as_ref())
+                    && let Some(user) = member.user.as_deref().or(i.user.as_ref())
                 {
                     self.insert_member_with_user(gid, member, user, c);
                 }
@@ -983,6 +956,7 @@ impl InMemoryCache {
             }
             _ => {}
         }
+        self.after_member_event(c);
         previous
     }
 
@@ -1128,12 +1102,24 @@ impl InMemoryCache {
 
     /// Insert or update a single [`Member`] in a guild (write-through / pre-seeding).
     pub fn insert_guild_member(&self, guild_id: GuildId, member: &Member) {
-        let cfg = self.config.read().clone();
-        self.insert_member(guild_id, member, &cfg);
+        let guard = self.config.read();
+        self.insert_member(guild_id, member, &guard);
+        self.enforce_limits(&guard);
     }
 
     fn insert_member(&self, gid: GuildId, m: &Member, c: &CacheConfig) {
-        self.insert_member_batch(gid, std::slice::from_ref(m), c, c.has(ResourceType::USERS));
+        if let Some(user) = m.user.as_deref() {
+            self.insert_member_with_user(gid, m, user, c);
+        }
+    }
+
+    fn start_insert<'a>(&self, config: &'a CacheConfig) -> Insert<'a> {
+        Insert {
+            config,
+            now: self.clock.now(),
+            evicted: Vec::new(),
+            full: false,
+        }
     }
 
     /// Insert a single member whose user arrives separately (e.g.
@@ -1142,28 +1128,19 @@ impl InMemoryCache {
         if !c.has(ResourceType::MEMBERS) {
             return;
         }
-        let uid = user.id;
-        let (inserted, is_new) = {
+        let mut insert = self.start_insert(c);
+        {
             let mut members = self.members.write();
             let guild = members.entry(gid).or_default();
-            if !guild.contains_key(&uid) && c.member_cap().is_some_and(|cap| guild.len() >= cap) {
-                (false, false)
-            } else {
-                let mut member = m.without_user();
-                member.guild_id = Some(gid);
-                strip::member(&mut member, c);
-                let is_new = guild.insert(uid, Arc::new(member)).is_none();
-                (true, is_new)
+            let stored = self.store_member(gid, guild, user.id, m, &mut insert);
+            if stored == Stored::New {
+                self.user_refs.write().add(user.id);
             }
-        };
-        if is_new {
-            *self.user_refs.write().entry(uid).or_insert(0) += 1;
+            if stored != Stored::Rejected && c.has(ResourceType::USERS) {
+                self.store_user(user, c);
+            }
         }
-        if inserted && c.has(ResourceType::USERS) {
-            let mut user = user.clone();
-            strip::user(&mut user, c);
-            self.users.write().insert(uid, Arc::new(user));
-        }
+        self.release_users(&insert.evicted);
     }
 
     /// Insert members with one lock per map instead of one per member.
@@ -1179,56 +1156,115 @@ impl InMemoryCache {
         if !c.has(ResourceType::MEMBERS) || list.is_empty() {
             return;
         }
+        let mut insert = self.start_insert(c);
         let mut users = Vec::with_capacity(if with_users { list.len() } else { 0 });
         let mut new_uids = Vec::with_capacity(list.len());
         {
             let mut members = self.members.write();
             let guild = members.entry(gid).or_default();
-            let cap = c.member_cap();
-            guild.reserve(cap.map_or(list.len(), |cap| list.len().min(cap)));
+            guild.reserve(c.member_cap().map_or(list.len(), |cap| list.len().min(cap)));
             for m in list {
-                let Some(user) = m.user.as_ref() else {
+                let Some(user) = m.user.as_deref() else {
                     continue;
                 };
-                let uid = user.id;
-                if !guild.contains_key(&uid) && cap.is_some_and(|cap| guild.len() >= cap) {
-                    continue;
-                }
-                let mut member = m.without_user();
-                member.guild_id = Some(gid);
-                strip::member(&mut member, c);
-                if guild.insert(uid, Arc::new(member)).is_none() {
-                    new_uids.push(uid);
+                match self.store_member(gid, guild, user.id, m, &mut insert) {
+                    Stored::Rejected => continue,
+                    Stored::New => new_uids.push(user.id),
+                    Stored::Known => {}
                 }
                 if with_users {
                     let mut user = user.clone();
                     strip::user(&mut user, c);
-                    users.push((uid, Arc::new(user)));
+                    users.push((user.id, Arc::new(user)));
                 }
             }
-        }
-        if !new_uids.is_empty() {
-            let mut refs = self.user_refs.write();
-            refs.reserve(new_uids.len());
-            for uid in new_uids {
-                *refs.entry(uid).or_insert(0) += 1;
+            // Still under the member lock: an eviction in between would
+            // otherwise miss the references and leave the users behind.
+            if !new_uids.is_empty() {
+                let mut refs = self.user_refs.write();
+                refs.reserve(new_uids.len());
+                for uid in new_uids {
+                    refs.add(uid);
+                }
+            }
+            if !users.is_empty() {
+                self.users.write().extend(users);
             }
         }
-        if !users.is_empty() {
-            self.users.write().extend(users);
+        self.release_users(&insert.evicted);
+    }
+
+    /// Store or refresh one member entry, honouring the cap per guild.
+    fn store_member(
+        &self,
+        gid: GuildId,
+        guild: &mut GuildMembers,
+        uid: UserId,
+        m: &Member,
+        insert: &mut Insert<'_>,
+    ) -> Stored {
+        let c = insert.config;
+        let build = || {
+            let mut member = m.without_user();
+            member.guild_id = Some(gid);
+            strip::member(&mut member, c);
+            Arc::new(member)
+        };
+        if let Some(entry) = guild.get_mut(&uid) {
+            entry.last_seen = insert.now;
+            // Most events repeat what is stored already.
+            if !strip::member_unchanged(&entry.member, m, gid, c) {
+                entry.member = build();
+            }
+            return Stored::Known;
         }
+        if let Some(cap) = c.member_cap()
+            && guild.len() >= cap
+        {
+            insert.full = insert.full
+                || c.member_cap_policy_kind() == MemberCapPolicy::RejectNew
+                || !self.make_member_room(gid, guild, cap, insert);
+            if insert.full {
+                return Stored::Rejected;
+            }
+        }
+        guild.insert(
+            uid,
+            CachedMember {
+                member: build(),
+                last_seen: insert.now,
+            },
+        );
+        Stored::New
+    }
+
+    /// Store a user unless the same data is there already.
+    fn store_user(&self, user: &User, c: &CacheConfig) {
+        if self
+            .users
+            .read()
+            .get(&user.id)
+            .is_some_and(|stored| strip::user_unchanged(stored, user, c))
+        {
+            return;
+        }
+        let mut user = user.clone();
+        strip::user(&mut user, c);
+        self.users.write().insert(user.id, Arc::new(user));
     }
 
     fn member_update(&self, u: &GuildMemberUpdate, c: &CacheConfig) -> Option<Arc<Member>> {
-        let mut stored_member = false;
-        let mut is_new = false;
+        let mut stored = Stored::Rejected;
         let mut previous = None;
+        let mut insert = self.start_insert(c);
+        // Kept until the user is stored, see `insert_member_batch`.
+        let mut members = self.members.write();
         if c.has(ResourceType::MEMBERS) {
-            let mut members = self.members.write();
             let guild = members.entry(u.guild_id).or_default();
             if let Some(existing) = guild.get_mut(&u.user.id) {
-                previous = Some(Arc::clone(existing));
-                let m = Arc::make_mut(existing);
+                existing.last_seen = insert.now;
+                previous = Some(Arc::clone(&existing.member));
+                let m = Arc::make_mut(&mut existing.member);
                 m.roles.clone_from(&u.roles);
                 m.nick.clone_from(&u.nick);
                 m.avatar.clone_from(&u.avatar);
@@ -1252,52 +1288,23 @@ impl InMemoryCache {
                 m.collectibles.clone_from(&u.collectibles);
                 m.flags = u.flags;
                 strip::member(m, c);
-                stored_member = true;
-            } else if c.member_cap().is_none_or(|cap| guild.len() < cap) {
-                let mut m = u.to_member();
-                strip::member(&mut m, c);
-                is_new = guild.insert(u.user.id, Arc::new(m)).is_none();
-                stored_member = true;
-            }
-        }
-        if is_new {
-            *self.user_refs.write().entry(u.user.id).or_insert(0) += 1;
-        }
-        if c.has(ResourceType::USERS)
-            && (stored_member || self.users.read().contains_key(&u.user.id))
-        {
-            let mut user = u.user.clone();
-            strip::user(&mut user, c);
-            self.users.write().insert(user.id, Arc::new(user));
-        }
-        previous
-    }
-
-    /// Decrement refcounts in O(1) per removed member and drop users with 0
-    /// remaining guild memberships (never dropping the bot's `current_user`).
-    fn release_users(&self, uids: &[UserId]) {
-        let bot_id = self.current_user.read().as_ref().map(|u| u.id);
-        let mut to_drop = Vec::new();
-        {
-            let mut refs = self.user_refs.write();
-            for &uid in uids {
-                if let Some(count) = refs.get_mut(&uid) {
-                    *count = count.saturating_sub(1);
-                    if *count == 0 {
-                        refs.remove(&uid);
-                        if bot_id != Some(uid) {
-                            to_drop.push(uid);
-                        }
-                    }
+                stored = Stored::Known;
+            } else {
+                let m = u.to_member();
+                stored = self.store_member(u.guild_id, guild, u.user.id, &m, &mut insert);
+                if stored == Stored::New {
+                    self.user_refs.write().add(u.user.id);
                 }
             }
         }
-        if !to_drop.is_empty() {
-            let mut users = self.users.write();
-            for uid in to_drop {
-                users.remove(&uid);
-            }
+        if c.has(ResourceType::USERS)
+            && (stored != Stored::Rejected || self.users.read().contains_key(&u.user.id))
+        {
+            self.store_user(&u.user, c);
         }
+        drop(members);
+        self.release_users(&insert.evicted);
+        previous
     }
 
     fn insert_voice_state(
@@ -1457,6 +1464,7 @@ impl InMemoryCache {
         }
         let members: Vec<Member> = members.into_iter().collect();
         self.insert_member_batch(guild, &members, c, c.has(ResourceType::USERS));
+        self.enforce_limits(c);
         self.members.read().get(&guild).map_or(0, HashMap::len)
     }
 
@@ -1512,7 +1520,8 @@ impl InMemoryCache {
     }
 
     /// Insert or update a single user (e.g. for write-through after a REST
-    /// fetch), respecting [`ResourceType::USERS`] and [`CacheConfig::max_users`].
+    /// fetch), respecting [`ResourceType::USERS`] and [`CacheConfig::max_users`]
+    /// (skipped when the cache is full of protected users).
     pub fn insert_user(&self, mut user: User) {
         let guard = self.config.read();
         let c: &CacheConfig = &guard;
@@ -1520,25 +1529,13 @@ impl InMemoryCache {
             return;
         }
         strip::user(&mut user, c);
-        let mut users = self.users.write();
         if let Some(cap) = c.max_users_cap()
-            && !users.contains_key(&user.id)
-            && users.len() >= cap
+            && !self.users.read().contains_key(&user.id)
+            && !self.make_user_room(cap)
         {
-            // Evict an arbitrary unreferenced user if at capacity, otherwise skip.
-            let refs = self.user_refs.read();
-            let victim = users
-                .keys()
-                .find(|id| refs.get(id).copied().unwrap_or(0) == 0)
-                .copied();
-            drop(refs);
-            if let Some(id) = victim {
-                users.remove(&id);
-            } else {
-                return;
-            }
+            return;
         }
-        users.insert(user.id, Arc::new(user));
+        self.users.write().insert(user.id, Arc::new(user));
     }
 
     // ---- lookups -------------------------------------------------------
@@ -1619,18 +1616,34 @@ impl InMemoryCache {
 
     /// Member of a guild (without `user`; use [`Self::user`]).
     pub fn member(&self, guild: GuildId, user: UserId) -> Option<Arc<Member>> {
-        get_by_guild(&self.members, guild, &user)
+        self.members
+            .read()
+            .get(&guild)
+            .and_then(|g| g.get(&user))
+            .map(|m| Arc::clone(&m.member))
     }
 
     /// All cached members of a guild.
     pub fn guild_members(&self, guild: GuildId) -> Vec<Arc<Member>> {
-        all_by_guild(&self.members, guild)
+        self.members
+            .read()
+            .get(&guild)
+            .map(|g| g.values().map(|m| Arc::clone(&m.member)).collect())
+            .unwrap_or_default()
     }
 
     /// All cached members of a guild with their user id (members are stored
     /// without `user`; the id is the map key).
     pub fn guild_members_with_ids(&self, guild: GuildId) -> Vec<(UserId, Arc<Member>)> {
-        all_by_guild_with_keys(&self.members, guild)
+        self.members
+            .read()
+            .get(&guild)
+            .map(|g| {
+                g.iter()
+                    .map(|(&uid, m)| (uid, Arc::clone(&m.member)))
+                    .collect()
+            })
+            .unwrap_or_default()
     }
 
     /// User ids of all cached members of a guild (avoids cloning `Arc<Member>`
@@ -1862,15 +1875,22 @@ impl InMemoryCache {
 
     /// Entry counts per resource.
     pub fn stats(&self) -> CacheStats {
-        fn count<K, V>(map: &ByGuild<K, V>) -> usize {
+        fn len<K, V>(map: &RwLock<IdMap<K, V>>) -> usize {
+            map.read().len()
+        }
+        fn count<K, V>(map: &RwLock<IdMap<GuildId, IdMap<K, V>>>) -> usize {
             map.read().values().map(HashMap::len).sum()
         }
+        // Each lock is released inside its helper. Guards in the struct
+        // literal itself would all be held until the end of the literal and
+        // could deadlock with updates that lock in another order.
+        let unavailable_guilds = self.unavailable.read().len();
         CacheStats {
-            guilds: self.guilds.read().len(),
-            unavailable_guilds: self.unavailable.read().len(),
-            channels: self.channels.read().len(),
-            threads: self.threads.read().len(),
-            users: self.users.read().len(),
+            guilds: len(&self.guilds),
+            unavailable_guilds,
+            channels: len(&self.channels),
+            threads: len(&self.threads),
+            users: len(&self.users),
             members: count(&self.members),
             roles: count(&self.roles),
             emojis: count(&self.emojis),
@@ -1880,9 +1900,24 @@ impl InMemoryCache {
             presences: count(&self.presences),
             stage_instances: count(&self.stage_instances),
             scheduled_events: count(&self.scheduled_events),
-            messages: self.messages.read().values().map(VecDeque::len).sum(),
+            messages: self.message_count(),
         }
     }
+
+    fn message_count(&self) -> usize {
+        self.messages.read().values().map(VecDeque::len).sum()
+    }
+}
+
+/// What `InMemoryCache::store_member` did.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Stored {
+    /// New entry; needs a user reference.
+    New,
+    /// The entry existed and is up to date now.
+    Known,
+    /// The guild is at its member cap.
+    Rejected,
 }
 
 fn same_emoji(a: &Emoji, b: &Emoji) -> bool {
@@ -1948,13 +1983,6 @@ fn all_by_guild<K, V>(map: &ByGuild<K, V>, gid: GuildId) -> Vec<Arc<V>> {
         .unwrap_or_default()
 }
 
-fn all_by_guild_with_keys<K: Copy, V>(map: &ByGuild<K, V>, gid: GuildId) -> Vec<(K, Arc<V>)> {
-    map.read()
-        .get(&gid)
-        .map(|g| g.iter().map(|(k, v)| (*k, Arc::clone(v))).collect())
-        .unwrap_or_default()
-}
-
 fn clear_unless<K, V>(enabled: bool, map: &ByGuild<K, V>) {
     if !enabled {
         map.write().clear();
@@ -1975,22 +2003,15 @@ fn restrip_by_guild<K, V: Clone>(map: &ByGuild<K, V>, f: impl Fn(&mut V)) {
     }
 }
 
-fn trim_by_guild_returning<K: Clone + Eq + Hash, V>(map: &ByGuild<K, V>, cap: usize) -> Vec<K> {
-    let mut removed = Vec::new();
+fn trim_by_guild<K: Clone + Eq + Hash, V>(map: &ByGuild<K, V>, cap: usize) {
     for g in map.write().values_mut() {
         if g.len() > cap {
             let extra: Vec<K> = g.keys().skip(cap).cloned().collect();
             for k in extra {
                 g.remove(&k);
-                removed.push(k);
             }
         }
     }
-    removed
-}
-
-fn trim_by_guild<K: Clone + Eq + Hash, V>(map: &ByGuild<K, V>, cap: usize) {
-    let _ = trim_by_guild_returning(map, cap);
 }
 
 fn shrink_by_guild<K: Eq + Hash, V>(map: &ByGuild<K, V>) {

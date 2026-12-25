@@ -98,7 +98,7 @@ mod size_of_regressions {
         assert!(size_of::<Event>() <= 48, "Event: {}", size_of::<Event>());
         assert!(size_of::<User>() <= 256, "User: {}", size_of::<User>());
         assert!(
-            size_of::<Member>() <= 384,
+            size_of::<Member>() <= 192,
             "Member: {}",
             size_of::<Member>()
         );

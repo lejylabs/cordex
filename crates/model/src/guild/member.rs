@@ -27,7 +27,10 @@ pub struct Member {
     /// Guild ID (`GUILD_MEMBER_ADD` and similar gateway payloads).
     pub guild_id: Option<Id<GuildMarker>>,
     /// The user; missing in `MESSAGE_CREATE`/`MESSAGE_UPDATE` member objects.
-    pub user: Option<User>,
+    ///
+    /// Boxed: cached members and message members have no user, so an inline
+    /// one would more than double their size.
+    pub user: Option<Box<User>>,
     /// Guild nickname.
     pub nick: Option<Box<str>>,
     /// Guild avatar hash.
@@ -68,7 +71,7 @@ impl Member {
     pub fn display_name(&self) -> Option<&str> {
         self.nick
             .as_deref()
-            .or_else(|| self.user.as_ref().map(User::display_name))
+            .or_else(|| self.user.as_deref().map(User::display_name))
     }
 
     /// Copy without `user`. Much cheaper than a full clone when the user is

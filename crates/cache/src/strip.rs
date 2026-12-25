@@ -3,6 +3,8 @@
 use cordex_model::channel::Channel;
 use cordex_model::gateway::presence::PresenceUpdate;
 use cordex_model::guild::{Guild, Member};
+use cordex_model::id::Id;
+use cordex_model::id::marker::GuildMarker;
 use cordex_model::message::Message;
 use cordex_model::user::User;
 use cordex_model::voice::VoiceState;
@@ -35,6 +37,76 @@ pub(crate) fn member(m: &mut Member, c: &CacheConfig) {
         m.avatar_decoration_data = None;
         m.collectibles = None;
     }
+}
+
+/// `on` parts must match, switched-off ones must be cleared.
+fn part_unchanged<T: PartialEq + Default>(on: bool, stored: &T, new: &T) -> bool {
+    if on {
+        stored == new
+    } else {
+        *stored == T::default()
+    }
+}
+
+/// Whether storing `new` for `gid` would give `stored` again. Saves the
+/// clone; a field missing here would go stale, which a test guards.
+pub(crate) fn member_unchanged(
+    stored: &Member,
+    new: &Member,
+    gid: Id<GuildMarker>,
+    c: &CacheConfig,
+) -> bool {
+    let profile = c.has_part(CacheParts::MEMBER_PROFILE);
+    stored.guild_id == Some(gid)
+        && stored.joined_at == new.joined_at
+        && stored.premium_since == new.premium_since
+        && stored.deaf == new.deaf
+        && stored.mute == new.mute
+        && stored.flags == new.flags
+        && stored.pending == new.pending
+        && stored.permissions == new.permissions
+        && stored.communication_disabled_until == new.communication_disabled_until
+        && part_unchanged(
+            c.has_part(CacheParts::MEMBER_ROLES),
+            &stored.roles,
+            &new.roles,
+        )
+        && part_unchanged(profile, &stored.nick, &new.nick)
+        && part_unchanged(profile, &stored.avatar, &new.avatar)
+        && part_unchanged(profile, &stored.banner, &new.banner)
+        && part_unchanged(
+            profile,
+            &stored.avatar_decoration_data,
+            &new.avatar_decoration_data,
+        )
+        && part_unchanged(profile, &stored.collectibles, &new.collectibles)
+}
+
+/// Like [`member_unchanged`]. `email` is never stored.
+pub(crate) fn user_unchanged(stored: &User, new: &User, c: &CacheConfig) -> bool {
+    let profile = c.has_part(CacheParts::USER_PROFILE);
+    stored.id == new.id
+        && stored.username == new.username
+        && stored.discriminator == new.discriminator
+        && stored.global_name == new.global_name
+        && stored.bot == new.bot
+        && stored.system == new.system
+        && stored.mfa_enabled == new.mfa_enabled
+        && stored.locale == new.locale
+        && stored.verified == new.verified
+        && stored.flags == new.flags
+        && stored.premium_type == new.premium_type
+        && stored.public_flags == new.public_flags
+        && part_unchanged(profile, &stored.avatar, &new.avatar)
+        && part_unchanged(profile, &stored.banner, &new.banner)
+        && part_unchanged(profile, &stored.accent_color, &new.accent_color)
+        && part_unchanged(
+            profile,
+            &stored.avatar_decoration_data,
+            &new.avatar_decoration_data,
+        )
+        && part_unchanged(profile, &stored.collectibles, &new.collectibles)
+        && part_unchanged(profile, &stored.primary_guild, &new.primary_guild)
 }
 
 /// Roles, emojis and stickers are own resources and not kept twice.

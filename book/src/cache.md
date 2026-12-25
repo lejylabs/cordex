@@ -3,7 +3,7 @@
 Caching in `cordex` is **completely opt-in**. Enable the `cache` feature on `cordex`:
 
 ```toml
-cordex = { version = "0.3.5", features = ["cache"] }
+cordex = { version = "0.3.6", features = ["cache"] }
 ```
 
 By default (`CacheConfig::default()`), nothing is stored. Every resource (`ResourceType`), every optional field group (`CacheParts`), and every limit is switched on explicitly and can be changed at runtime via `InMemoryCache::set_config` (switching a resource off drops its data immediately).
@@ -58,5 +58,19 @@ The cache never makes network calls on its own. To load message history or guild
 ## Role Hierarchy & Memory Maintenance
 
 - `cache.can_moderate(guild_id, moderator_id, target_id)` checks Discord's role hierarchy rules (owner protection, `ADMINISTRATOR` protection, highest role position + ID tie-breaker).
-- `cache.shrink_to_fit()` releases over-allocated map/deque capacity after the initial `GUILD_CREATE` burst.
-- `cache.prune_members(max_per_guild)` trims cached members per guild while preferring to keep the bot itself and active voice members, releasing orphaned users.
+- `cache.shrink_to_fit()` releases over-allocated map/deque capacity after the initial `GUILD_CREATE` burst or a large sweep.
+- `cache.prune_members(max_per_guild)` trims cached members per guild, longest unseen first, while preferring to keep the bot itself and active voice members, releasing orphaned users.
+- `cache.sweep_expired()` removes members older than `member_ttl` right now and returns how many.
+
+### Member and User Limits
+
+Every event that carries a member (message, interaction, reaction, voice, join, update, chunk) marks it as seen. The limits remove the members seen longest ago first:
+
+| Setting | Effect |
+|---|---|
+| `member_ttl` | Members no event carried for this long are dropped. `update` sweeps by itself every tenth of the TTL (1 s to 5 min), so entries live up to that much longer. While no events arrive, call `sweep_expired()` yourself. |
+| `max_users` | Cap for stored users (needs `USERS`). Evicts down to 90 %: first users without a cached member, then the longest unseen, with their member entries in all guilds. |
+| `max_members_total` | Cap for member entries over all guilds, also evicting down to 90 %. |
+| `max_members_per_guild` | Cap per guild. `member_cap_policy` decides: `MemberCapPolicy::RejectNew` (default) does not store new members, `EvictOldest` makes room for them. |
+
+The bot itself and members in a cached voice state (`ResourceType::VOICE_STATES`) are never removed by these limits, so `max_users` and `max_members_total` can be exceeded while everyone left is protected. With limits set, be prepared for `None` from `cache.member()` and `cache.user()`, and for `PreviousState::None`, for members that were not active lately.

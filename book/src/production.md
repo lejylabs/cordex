@@ -46,14 +46,14 @@ Cap memory usage in `CacheConfig` and optionally write REST fallbacks back into 
 
 ```rust
 let cache = CacheConfig::new()
-    .guilds()
-    .channels()
-    .members()
-    .max_messages_per_channel(50)
-    .max_users(50_000)
-    .member_ttl(Duration::from_secs(3600))
+    .resources(ResourceType::GUILDS | ResourceType::CHANNELS | ResourceType::VOICE_STATES)
+    .lazy(ResourceType::MEMBERS | ResourceType::USERS)
+    .max_users(Some(50_000))
+    .member_ttl(Some(Duration::from_secs(3600)))
     .write_through(true);
 ```
+
+See [Member and User Limits](cache.md#member-and-user-limits) for what is evicted when.
 
 ## Health Snapshot (`/healthz` & `/readyz`)
 
@@ -99,5 +99,5 @@ let bot = Bot::from_env()?
 lto = "fat"
 codegen-units = 1
 strip = "symbols"
-panic = "abort"
+panic = "unwind" # `abort` would disable the shard panic guard
 ```

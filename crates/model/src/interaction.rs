@@ -192,7 +192,7 @@ impl Interaction {
     pub fn author(&self) -> Option<&User> {
         self.user
             .as_ref()
-            .or_else(|| self.member.as_ref().and_then(|m| m.user.as_ref()))
+            .or_else(|| self.member.as_ref().and_then(|m| m.user.as_deref()))
     }
 
     /// `custom_id` of a component or modal, if this interaction has one.

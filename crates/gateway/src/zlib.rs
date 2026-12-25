@@ -7,7 +7,9 @@ use crate::error::GatewayError;
 /// Suffix Discord writes after each zlib-stream payload (`Z_SYNC_FLUSH`).
 pub(crate) const ZLIB_SUFFIX: [u8; 4] = [0, 0, 0xFF, 0xFF];
 
-const SHRINK_AFTER: usize = 1024 * 1024;
+/// Buffers above this are shrunk after use, so one large `GUILD_CREATE` does
+/// not pin its size for the lifetime of the shard.
+const SHRINK_AFTER: usize = 128 * 1024;
 const SHRINK_TO: usize = 8 * 1024;
 
 /// One inflate context for the lifetime of a socket.

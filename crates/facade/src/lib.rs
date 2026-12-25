@@ -262,7 +262,9 @@ pub mod prelude {
         ReadyContext, SchedulerHandle, ShutdownToken,
     };
     #[cfg(feature = "cache")]
-    pub use cordex_cache::{CacheConfig, CacheParts, CachePolicy, InMemoryCache, ResourceType};
+    pub use cordex_cache::{
+        CacheConfig, CacheParts, CachePolicy, InMemoryCache, MemberCapPolicy, ResourceType,
+    };
     #[cfg(feature = "gateway")]
     pub use cordex_gateway::{CloseMode, EventTypeFlags, Shard, ShardId, ShardManager, Standby};
     #[cfg(all(feature = "http", not(target_arch = "wasm32")))]

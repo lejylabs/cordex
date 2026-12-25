@@ -575,7 +575,7 @@ impl GuildMemberUpdate {
     pub fn to_member(&self) -> Member {
         Member {
             guild_id: Some(self.guild_id),
-            user: Some(self.user.clone()),
+            user: Some(Box::new(self.user.clone())),
             nick: self.nick.clone(),
             avatar: self.avatar.clone(),
             banner: self.banner.clone(),

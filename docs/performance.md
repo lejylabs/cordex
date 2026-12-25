@@ -34,14 +34,14 @@ buffer and parsed a second time. The bench payload now keeps that key order.
 |---|---:|---:|---|
 | Filtered event (envelope only) | 0 | 0 | 0 |
 | `MESSAGE_CREATE` | 6 | 1145 | ≤ 15 |
-| `INTERACTION_CREATE` | 12 | 1537 | – |
-| `GUILD_CREATE` (1000 members) | 13001 | 1.5 MB | – |
+| `INTERACTION_CREATE` | 13 | 1545 | – |
+| `GUILD_CREATE` (1000 members) | 14001 | 1.3 MB | – |
 
 `cargo xtask check` runs this bench and fails when a budget is exceeded.
 
 `User::discriminator` is a `Discriminator(u16)` instead of a string: only
 bots still have a legacy tag, everyone else sends `"0"`, which cost one
-allocation per user. `GUILD_CREATE` allocates about 13 times per member
+allocation per user. `GUILD_CREATE` allocates about 14 times per member
 in this (rich) fixture: names, role lists, presences, and rarely used parts that
 are boxed on purpose to keep cached entries small.
 

@@ -87,6 +87,20 @@ pub enum CachePolicy {
     Eager,
 }
 
+/// What happens to a new member when its guild is at
+/// [`CacheConfig::max_members_per_guild`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum MemberCapPolicy {
+    /// Do not store the new member (default).
+    #[default]
+    RejectNew,
+    /// Evict the members seen longest ago, 10 % of the cap (at least one) at
+    /// a time. The bot itself and members in a cached voice state stay; when
+    /// nobody can be evicted, the new member is not stored.
+    EvictOldest,
+}
+
 /// Cache configuration. [`CacheConfig::default`] caches nothing.
 ///
 /// ```
@@ -110,6 +124,8 @@ pub struct CacheConfig {
     parts: CacheParts,
     message_cache_size: usize,
     max_members_per_guild: Option<usize>,
+    member_cap_policy: MemberCapPolicy,
+    max_members_total: Option<usize>,
     max_presences_per_guild: Option<usize>,
     max_users: Option<usize>,
     member_ttl: Option<Duration>,
@@ -205,10 +221,29 @@ impl CacheConfig {
     }
 
     /// Max. members per guild (default `None`: no cap). New members beyond
-    /// the cap are not stored; existing ones are still updated.
+    /// the cap are not stored unless [`Self::member_cap_policy`] says
+    /// otherwise; existing ones are still updated.
     #[must_use]
     pub fn max_members_per_guild(mut self, max: Option<usize>) -> Self {
         self.max_members_per_guild = max;
+        self
+    }
+
+    /// What to do with new members of a guild at its cap (default
+    /// [`MemberCapPolicy::RejectNew`]).
+    #[must_use]
+    pub fn member_cap_policy(mut self, policy: MemberCapPolicy) -> Self {
+        self.member_cap_policy = policy;
+        self
+    }
+
+    /// Max. members over all guilds (default `None`: no cap). Above it, the
+    /// members seen longest ago are evicted down to 90 % of the cap. The bot
+    /// itself and members in a cached voice state are kept, even if that
+    /// exceeds the cap for a while.
+    #[must_use]
+    pub fn max_members_total(mut self, max: Option<usize>) -> Self {
+        self.max_members_total = max;
         self
     }
 
@@ -227,13 +262,24 @@ impl CacheConfig {
     }
 
     /// Max. total cached users across all guilds (default `None`: no cap).
+    ///
+    /// Above it, users are evicted down to 90 % of the cap: first those
+    /// without a cached member, then those seen longest ago, together with
+    /// their member entries in all guilds. The bot itself and members in a
+    /// cached voice state are kept, even if that exceeds the cap for a while.
+    /// Counts stored users, so it has no effect without
+    /// [`ResourceType::USERS`]; see [`Self::max_members_total`] for members.
     #[must_use]
     pub fn max_users(mut self, max: Option<usize>) -> Self {
         self.max_users = max;
         self
     }
 
-    /// Optional TTL for cached members (default `None`: no expiry).
+    /// Drop members that no event carried for this long (default `None`: no
+    /// expiry), and users left without a member. Every event with the member
+    /// (message, interaction, reaction, voice, join, update) starts the time
+    /// again. Expiry runs as part of `InMemoryCache::update`; see
+    /// `InMemoryCache::sweep_expired`.
     #[must_use]
     pub fn member_ttl(mut self, ttl: Option<Duration>) -> Self {
         self.member_ttl = ttl;
@@ -246,6 +292,16 @@ impl CacheConfig {
     pub fn write_through(mut self, enabled: bool) -> Self {
         self.write_through = enabled;
         self
+    }
+
+    /// Cap for members over all guilds, if configured.
+    pub fn total_member_cap(&self) -> Option<usize> {
+        self.max_members_total
+    }
+
+    /// Configured [`MemberCapPolicy`].
+    pub fn member_cap_policy_kind(&self) -> MemberCapPolicy {
+        self.member_cap_policy
     }
 
     /// Max. cached users cap, if configured.
@@ -388,7 +444,8 @@ impl CacheConfig {
                 out.push(name);
             }
         };
-        if self.has(R::USERS) || self.is_eager(R::GUILDS) {
+        // Members need the bot's id: limits never evict the bot itself.
+        if self.has(R::USERS) || self.has(R::MEMBERS) || self.is_eager(R::GUILDS) {
             push("READY");
         }
         // Only eager resources read the bulk `GUILD_CREATE` payload.

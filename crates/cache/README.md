@@ -17,8 +17,12 @@ only pay memory and CPU for what you switch on.
   (`CachePolicy`).
 - **11 parts** such as member roles, message content, channel overwrites.
 - **Limits & memory control**: messages per channel (ring buffer), members and
-  presences per guild, `max_users`, `member_ttl`, `write_through`,
-  `CacheConfig::compact()` preset, `StringInterner`, and `shrink_to_fit()`.
+  presences per guild (`MemberCapPolicy` chooses between rejecting new members
+  and evicting the oldest), `max_members_total`, `max_users`, `member_ttl`,
+  `write_through`, `CacheConfig::compact()` preset, `StringInterner`,
+  `sweep_expired()`, `prune_members()` and `shrink_to_fit()`. Evictions take the
+  members seen longest ago; the bot itself and members in a cached voice state
+  stay.
 - **`wanted_events()`** feeds the gateway event filter, so events the cache
   does not need are never parsed.
 - **`permissions(guild, user, channel)`**: computed permissions from cached

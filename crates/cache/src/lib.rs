@@ -8,7 +8,9 @@ mod redis_cache;
 mod strip;
 
 pub use cache::{CacheStats, InMemoryCache, PermissionCacheError, PreviousState};
-pub use config::{CacheConfig, CacheParts, CachePolicy, ConfigWarning, ResourceType};
+pub use config::{
+    CacheConfig, CacheParts, CachePolicy, ConfigWarning, MemberCapPolicy, ResourceType,
+};
 pub use intern::StringInterner;
 #[cfg(feature = "redis")]
 pub use redis_cache::RedisCache;

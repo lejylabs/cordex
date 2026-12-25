@@ -9,6 +9,8 @@ use serde_json::{Value, json};
 
 use crate::{CacheConfig, CacheParts, CacheStats, ConfigWarning, InMemoryCache, ResourceType};
 
+mod limits;
+
 const GUILD: u64 = 1;
 const TEXT: u64 = 100;
 const THREAD: u64 = 200;

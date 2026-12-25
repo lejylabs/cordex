@@ -31,7 +31,7 @@ The returned `PermissionCacheError` variant tells you exactly which resource or 
 
 1. Use `CachePolicy::Lazy` for `ResourceType::MEMBERS | ResourceType::USERS` so `GUILD_CREATE` bulk dumps are skipped.
 2. Only enable the `CacheParts` you actually read (for example, omit `USER_PROFILE` and `MEMBER_PROFILE` if you only need role IDs for permission checks).
-3. Set caps via `.max_members_per_guild(Some(...))`, `.max_presences_per_guild(Some(...))`, and `.message_cache_size(...)`.
+3. Set `.member_ttl(Some(...))` and caps via `.max_users(Some(...))`, `.max_members_total(Some(...))`, `.max_members_per_guild(Some(...))`, `.max_presences_per_guild(Some(...))`, and `.message_cache_size(...)`.
 4. Enable `zstd-stream` if gateway bandwidth is a bottleneck.
 
 ## Does `cordex` support voice?
