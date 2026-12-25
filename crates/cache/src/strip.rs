@@ -109,6 +109,23 @@ pub(crate) fn user_unchanged(stored: &User, new: &User, c: &CacheConfig) -> bool
         && part_unchanged(profile, &stored.primary_guild, &new.primary_guild)
 }
 
+/// Like [`member_unchanged`]. `user` is never stored.
+pub(crate) fn presence_unchanged(
+    stored: &PresenceUpdate,
+    new: &PresenceUpdate,
+    gid: Id<GuildMarker>,
+    c: &CacheConfig,
+) -> bool {
+    stored.guild_id == Some(gid)
+        && stored.status == new.status
+        && stored.client_status == new.client_status
+        && part_unchanged(
+            c.has_part(CacheParts::PRESENCE_ACTIVITIES),
+            &stored.activities,
+            &new.activities,
+        )
+}
+
 /// Roles, emojis and stickers are own resources and not kept twice.
 pub(crate) fn guild(g: &mut Guild, c: &CacheConfig) {
     g.roles = Box::default();

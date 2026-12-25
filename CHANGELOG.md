@@ -19,6 +19,8 @@ All notable changes are listed here. The project follows
 - **Memory and performance:**
   - **Breaking (`cordex-model`):** `Member::user` is `Option<Box<User>>` instead of `Option<User>`. `Member` shrinks from 376 to 192 bytes; a cached member takes about 36 % less memory (471 → 300 bytes without its user) and a short cached message about 17 % less. Use `member.user.as_deref()` where you need an `Option<&User>`.
   - `cordex-cache`: members and users that did not change are no longer copied on every message or interaction (5 → 0 allocations, about 225 → 100 ns per event).
+  - `cordex-cache`: the same for presences that did not change (8 → 0 allocations, about 360 → 30 ns with one activity).
+  - **Breaking (`cordex-cache`):** removed `StringInterner`. The cache never used it: models store `Box<str>`, and for short names the reference counts of `Arc<str>` cost more than sharing saves.
   - `cordex-gateway`: decompression buffers above 128 KiB are released after use (before: 1 MiB, kept per shard).
 - **Docs:**
   - The production guide recommended `panic = "abort"`, which disables the shard panic guard, and its cache example did not compile.

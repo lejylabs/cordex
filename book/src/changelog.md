@@ -5,7 +5,7 @@ Release notes for `cordex`, organized by version. The project follows [Semantic 
 | Version | Date | Highlights |
 | --- | --- | --- |
 | [Unreleased](changelog/unreleased.md) | — | — |
-| [0.3.6](changelog/0.3.6.md) | 2026-12-25 | Working `member_ttl` and `max_users` cache limits, `sweep_expired`, `max_members_total`, `MemberCapPolicy`, about 36 % smaller cached members, no copies of unchanged members and users, and a cache deadlock fix. **Breaking:** `Member::user` is now `Option<Box<User>>` |
+| [0.3.6](changelog/0.3.6.md) | 2026-12-25 | Working `member_ttl` and `max_users` cache limits, `sweep_expired`, `max_members_total`, `MemberCapPolicy`, about 36 % smaller cached members, no copies of unchanged members, users and presences, and a cache deadlock fix. **Breaking:** `Member::user` is now `Option<Box<User>>`, and the unused `StringInterner` is gone |
 | [0.3.5](changelog/0.3.5.md) | 2026-12-24 | Error texts for users (`Error::user`, `ResultExt`, `on_interaction_error`), `CommandRules`, typed `custom_id`s, `Paginator`, text commands with aliases and help, `daily_at`, `tracing` spans, and fixes for Components V2 pages and the derive macros |
 | [0.3.4](changelog/0.3.4.md) | 2026-12-23 | Rate limiter fixes (requests hanging on a new route, shared buckets, late responses, global limit), `RawEnvelope` with allocation-free event filtering, about 2× faster `GUILD_CREATE` parsing, and longer connection reuse |
 | [0.3.3](changelog/0.3.3.md) | 2026-12-18 | Added `Collapsible` (`24`), `OverflowMenu` (`25`), `MenuActionItem` (`26`), `ColorPicker` (`28`), `Thumbnail.size` (`ThumbnailSize`), and `SubmittedValue::Int(u32)` (`discord-api-docs@564757924c5d`, 100.0% API coverage), plus `mimalloc` allocator docs |

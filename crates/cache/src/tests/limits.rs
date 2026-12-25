@@ -2,11 +2,14 @@
 
 use std::time::Duration;
 
+use cordex_model::gateway::presence::PresenceUpdate;
 use cordex_model::guild::Member;
 use cordex_model::user::User;
 use serde_json::{Value, json};
 
-use super::{ALICE, BOB, BOT, GUILD, TEXT, all, ev, id, member, message, ready, replay, user};
+use super::{
+    ALICE, BOB, BOT, GUILD, TEXT, all, ev, id, member, message, presence, ready, replay, user,
+};
 use crate::{CacheConfig, InMemoryCache, MemberCapPolicy, PreviousState, ResourceType, strip};
 
 const TTL: Duration = Duration::from_mins(10);
@@ -338,7 +341,7 @@ fn lower_limits_apply_at_once() {
     cache.assert_consistent();
 }
 
-/// `member_unchanged` and `user_unchanged` list the fields by hand. This
+/// The `*_unchanged` checks list the fields by hand. This
 /// fails when a new model field is not compared.
 #[test]
 fn unchanged_checks_cover_every_field() {
@@ -396,6 +399,60 @@ fn unchanged_checks_cover_every_field() {
         );
     }
     assert!(strip::user_unchanged(&stored, &with_id(full_user), &config));
+
+    let full_presence = presence(ALICE);
+    let stored: PresenceUpdate = serde_json::from_value(full_presence.clone()).unwrap();
+    let mut names = field_names(&serde_json::to_value(&stored).unwrap());
+    names.retain(|n| n != "guild_id" && n != "user");
+    for name in names {
+        let mut changed = full_presence.clone();
+        assert!(
+            changed.as_object_mut().unwrap().remove(&name).is_some(),
+            "add `{name}` to this test and to `presence_unchanged`"
+        );
+        let changed: PresenceUpdate = serde_json::from_value(changed).unwrap();
+        assert!(
+            !strip::presence_unchanged(&stored, &changed, gid, &config),
+            "{name}"
+        );
+    }
+    assert!(strip::presence_unchanged(&stored, &stored, gid, &config));
+}
+
+#[test]
+fn unchanged_presences_are_kept() {
+    let get = |c: &InMemoryCache| c.presence(key(GUILD), key(ALICE)).unwrap();
+    let update = |c: &InMemoryCache, p: &Value| c.update(&ev("PRESENCE_UPDATE", p));
+    let idle = {
+        let mut p = presence(ALICE);
+        p["status"] = json!("idle");
+        p
+    };
+    let quiet = {
+        let mut p = presence(ALICE);
+        p["activities"] = json!([]);
+        p
+    };
+
+    let cache = new(all());
+    update(&cache, &presence(ALICE));
+    let before = get(&cache);
+    update(&cache, &presence(ALICE));
+    assert!(std::sync::Arc::ptr_eq(&before, &get(&cache)));
+    update(&cache, &quiet);
+    assert!(get(&cache).activities.is_empty());
+    update(&cache, &idle);
+    assert_eq!(
+        get(&cache).status,
+        cordex_model::gateway::presence::Status::Idle
+    );
+
+    // Activities are not stored, so changing them changes nothing.
+    let cache = new(CacheConfig::new().resources(ResourceType::PRESENCES));
+    update(&cache, &presence(ALICE));
+    let before = get(&cache);
+    update(&cache, &quiet);
+    assert!(std::sync::Arc::ptr_eq(&before, &get(&cache)));
 }
 
 fn field_names(value: &Value) -> Vec<String> {

@@ -1350,7 +1350,12 @@ impl InMemoryCache {
         };
         let mut presences = self.presences.write();
         let guild = presences.entry(gid).or_default();
-        if !guild.contains_key(&uid) && c.presence_cap().is_some_and(|cap| guild.len() >= cap) {
+        if let Some(stored) = guild.get(&uid) {
+            // Discord repeats presences, e.g. when only the user changed.
+            if strip::presence_unchanged(stored, p, gid, c) {
+                return;
+            }
+        } else if c.presence_cap().is_some_and(|cap| guild.len() >= cap) {
             return;
         }
         let mut p = p.clone();
